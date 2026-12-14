@@ -1,4 +1,5 @@
 import { request } from "./api";
+import type { Attachment } from "./files";
 
 /** Team chat: one conversation per project for its team, plus direct messages. */
 
@@ -22,6 +23,7 @@ export interface ChatMessage {
   reply_count: number;
   task_id: string | null;
   mentions: string[];
+  attachments?: Attachment[];
   seen_by?: ChatPerson[];
   seen_count?: number;
   /** Shown before the server has it, on the sender's screen only. */
@@ -102,7 +104,7 @@ export const summaryAccess = () => request<{ can_summarize: boolean; reason: str
 export const summarize = (conversationId: string, day?: string | null) =>
   request<ChatSummary>("POST", `${BASE}/conversations/${conversationId}/summary`, day ? { day, tz: myZone() } : { tz: myZone() });
 
-export const sendMessage = (conversationId: string, input: { body: string; parent_id?: string | null; task_id?: string | null; mentions?: string[] }) =>
+export const sendMessage = (conversationId: string, input: { body: string; parent_id?: string | null; task_id?: string | null; mentions?: string[]; attachments?: Attachment[] }) =>
   request<ChatMessage>("POST", `${BASE}/conversations/${conversationId}/messages`, input);
 
 export const openDirect = (userId: string) => request<Conversation>("POST", `${BASE}/direct`, { user_id: userId });

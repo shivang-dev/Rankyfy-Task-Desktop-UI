@@ -8,14 +8,8 @@ const host = process.env.TAURI_DEV_HOST;
 
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
-  // Read in dev only. These names have no VITE_ prefix, so they never reach the bundle.
   const env = loadEnv(mode, process.cwd(), "");
   const target = env.RANKYFY_API_TARGET || "https://api.rankyfy.com";
-  const keys: Record<string, string> = {};
-  if (env.RANKYFY_ACCESS_API_KEY && env.RANKYFY_PUBLIC_API_KEY) {
-    keys["x-access-api-key"] = env.RANKYFY_ACCESS_API_KEY;
-    keys["x-public-api-key"] = env.RANKYFY_PUBLIC_API_KEY;
-  }
 
   return {
     plugins: [react(), tailwindcss()],
@@ -40,16 +34,13 @@ export default defineConfig(({ mode }) => {
         // 3. tell Vite to ignore watching `src-tauri`
         ignored: ["**/src-tauri/**"],
       },
-      // In dev the app calls /api on this server, which forwards to the
-      // backend with the key pair, so the dev origin need not be trusted.
+      // Only for opening the UI in a plain browser (npm run dev). Inside the
+      // app, calls go through Rust. Either way the server sees the app's origin.
       proxy: {
         "/api": {
           target,
           changeOrigin: true,
-          headers: keys,
-          configure: (proxy) => {
-            proxy.on("proxyReq", (req) => req.removeHeader("origin"));
-          },
+          headers: { origin: "tauri://localhost" },
         },
       },
     },

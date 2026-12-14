@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "taskmanagement",
+  "productName": "Rankyfy Task",
   "version": "0.1.0",
   "identifier": "com.rankyfy.taskmanagement",
   "build": {
@@ -12,9 +12,16 @@
   "app": {
     "windows": [
       {
-        "title": "taskmanagement",
-        "width": 800,
-        "height": 600
+        "label": "main",
+        "title": "Rankyfy Task",
+        "width": 1280,
+        "height": 820,
+        "minWidth": 420,
+        "minHeight": 480,
+        "center": true,
+        "resizable": true,
+        "zoomHotkeysEnabled": false,
+        "dragDropEnabled": false
       }
     ],
     "security": {
@@ -26,10 +33,15 @@
     "targets": "all",
     "icon": [
       "icons/32x32.png",
+      "icons/64x64.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
+      "icons/icon.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "category": "Productivity",
+    "shortDescription": "Rankyfy team chat",
+    "longDescription": "Chat with your Rankyfy projects and team from your desktop."
   }
 }

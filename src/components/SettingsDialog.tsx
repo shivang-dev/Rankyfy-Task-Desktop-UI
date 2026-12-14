@@ -1,0 +1,133 @@
+import type { ReactNode } from "react";
+import { Minus, Plus, X } from "lucide-react";
+
+import { MOD, ZOOM_STEPS, useSettings } from "../lib/settings";
+import { IconButton, Kbd, Modal, Segmented, Switch } from "./ui";
+
+function Row({ title, hint, children }: { title: string; hint?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 py-3">
+      <div className="min-w-0 flex-1">
+        <p className="text-[14px] font-medium text-ink-900">{title}</p>
+        {hint && <p className="mt-0.5 text-[13px] leading-[18px] text-ink-500">{hint}</p>}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function Group({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="mt-5 first:mt-0">
+      <h3 className="mb-1 text-[12.5px] font-medium text-ink-500">{title}</h3>
+      <div className="divide-y divide-line">{children}</div>
+    </section>
+  );
+}
+
+export function SettingsDialog({ onClose }: { onClose: () => void }) {
+  const { settings, set, zoomBy, reset } = useSettings();
+  const percent = Math.round(settings.zoom * 100);
+
+  return (
+    <Modal label="Settings" onClose={onClose} className="max-w-[520px]">
+      <div className="flex h-14 items-center gap-2 border-b border-line pl-5 pr-3">
+        <h2 className="flex-1 text-[15px] font-medium">Settings</h2>
+        <IconButton label="Close" shortcut="Esc" onClick={onClose}>
+          <X className="size-4" strokeWidth={1.75} />
+        </IconButton>
+      </div>
+
+      <div className="max-h-[70vh] overflow-y-auto px-5 py-4">
+        <Group title="Appearance">
+          <Row title="Theme" hint="System follows your computer's light or dark setting">
+            <Segmented
+              label="Theme"
+              value={settings.theme}
+              onChange={(v) => set("theme", v)}
+              options={[
+                { value: "system", label: "System" },
+                { value: "light", label: "Light" },
+                { value: "dark", label: "Dark" },
+              ]}
+            />
+          </Row>
+          <Row
+            title="Text size"
+            hint={
+              <span className="inline-flex flex-wrap items-center gap-1">
+                <Kbd>{MOD}</Kbd>
+                <Kbd>+</Kbd> bigger, <Kbd>{MOD}</Kbd>
+                <Kbd>−</Kbd> smaller, <Kbd>{MOD}</Kbd>
+                <Kbd>0</Kbd> reset
+              </span>
+            }
+          >
+            <div className="flex items-center gap-1">
+              <IconButton label="Smaller" onClick={() => zoomBy(-1)} disabled={settings.zoom <= ZOOM_STEPS[0]}>
+                <Minus className="size-4" strokeWidth={1.75} />
+              </IconButton>
+              <button
+                type="button"
+                onClick={() => set("zoom", 1)}
+                title="Reset to 100%"
+                className="h-8 w-14 rounded-lg border border-line text-center font-mono text-[13px] tabular-nums text-ink-800 transition-colors hover:bg-ink-50"
+              >
+                {percent}%
+              </button>
+              <IconButton label="Bigger" onClick={() => zoomBy(1)} disabled={settings.zoom >= ZOOM_STEPS[ZOOM_STEPS.length - 1]}>
+                <Plus className="size-4" strokeWidth={1.75} />
+              </IconButton>
+            </div>
+          </Row>
+          <Row title="Density" hint="Compact fits more conversations and messages on screen">
+            <Segmented
+              label="Density"
+              value={settings.density}
+              onChange={(v) => set("density", v)}
+              options={[
+                { value: "comfortable", label: "Comfortable" },
+                { value: "compact", label: "Compact" },
+              ]}
+            />
+          </Row>
+        </Group>
+
+        <Group title="Messages">
+          <Row title="Send with" hint={settings.sendWith === "enter" ? "Shift + Enter starts a new line" : "Enter starts a new line"}>
+            <Segmented
+              label="Send with"
+              value={settings.sendWith}
+              onChange={(v) => set("sendWith", v)}
+              options={[
+                { value: "enter", label: "Enter" },
+                { value: "mod-enter", label: `${MOD} + Enter` },
+              ]}
+            />
+          </Row>
+          <Row title="Flash the window for new messages" hint="When the app is in the background">
+            <Switch label="Flash the window for new messages" checked={settings.flashOnMessage} onChange={(v) => set("flashOnMessage", v)} />
+          </Row>
+        </Group>
+
+        <Group title="Layout">
+          <Row title="Show project details" hint="Opens the people, tasks and history panel on wide windows">
+            <Switch label="Show project details" checked={settings.detailsByDefault} onChange={(v) => set("detailsByDefault", v)} />
+          </Row>
+          <Row title="Sidebar" hint={<span className="inline-flex items-center gap-1">Drag its edge to resize. <Kbd>{MOD}</Kbd><Kbd>B</Kbd> hides it</span>}>
+            <Switch label="Show sidebar" checked={!settings.sidebarCollapsed} onChange={(v) => set("sidebarCollapsed", !v)} />
+          </Row>
+        </Group>
+      </div>
+
+      <div className="flex items-center justify-between border-t border-line px-5 py-3">
+        <button type="button" onClick={reset} className="text-[13px] font-medium text-ink-500 transition-colors hover:text-ink-900">
+          Restore defaults
+        </button>
+        <button type="button" onClick={onClose} className="h-8 rounded-lg bg-ink-900 px-4 text-[13.5px] font-medium text-surface transition-colors hover:bg-ink-800">
+          Done
+        </button>
+      </div>
+    </Modal>
+  );
+}

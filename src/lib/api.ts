@@ -1,3 +1,5 @@
+import { invoke, isTauri } from "@tauri-apps/api/core";
+
 /**
  * The Rankyfy API. Sign-in gives a refresh token, kept on this device; each
  * access token comes from it and is renewed when the server says it expired.
@@ -57,6 +59,10 @@ async function problem(res: Response): Promise<string> {
     /* not JSON */
   }
   const b = body as { detail?: unknown; message?: unknown; error?: unknown } | null;
+  const said = [b?.detail, b?.message, b?.error].find((v) => typeof v === "string") as string | undefined;
+  if (res.status === 403 && /x-access-api-key|no api keys/i.test(said ?? "")) {
+    return "Rankyfy does not recognise the desktop app yet. The server must list tauri://localhost in CORS_ORIGINS.";
+  }
   if (typeof b?.detail === "string") return b.detail;
   if (Array.isArray(b?.detail) && typeof b.detail[0]?.msg === "string") return b.detail[0].msg;
   if (typeof b?.message === "string") return b.message;
@@ -66,7 +72,20 @@ async function problem(res: Response): Promise<string> {
   return `Request failed (${res.status})`;
 }
 
+/** Inside the desktop app, calls go through Rust, which names the app's origin to the server. */
+async function sendNative(method: string, path: string, body: unknown, token?: string): Promise<Response> {
+  let reply: { status: number; body: string };
+  try {
+    reply = await invoke<{ status: number; body: string }>("api", { method, path, body: body ?? null, token: token ?? null });
+  } catch (err) {
+    throw new ApiError(err === "timeout" ? "Rankyfy took too long to answer. Try again." : "Cannot reach Rankyfy. Check your connection.", 0);
+  }
+  const empty = reply.status === 204 || reply.status === 304;
+  return new Response(empty ? null : reply.body, { status: reply.status, headers: { "Content-Type": "application/json" } });
+}
+
 async function send(method: string, path: string, body: unknown, token?: string): Promise<Response> {
+  if (isTauri()) return sendNative(method, path, body, token);
   const headers: Record<string, string> = { Accept: "application/json" };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (token) headers.Authorization = `Bearer ${token}`;

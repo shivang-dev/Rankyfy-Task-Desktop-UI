@@ -1,0 +1,122 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+
+/* dark: and compact: follow the settings on <html>. */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+@custom-variant compact (&:where([data-density="compact"], [data-density="compact"] *));
+
+@theme {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", "JetBrains Mono", Menlo, monospace;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Rankyfy orange, from the bolt. 700 is the shade used as text. */
+  --color-brand-50: #fff4ee;
+  --color-brand-100: #fee6da;
+  --color-brand-200: #fdd3c2;
+  --color-brand-300: #f5b79f;
+  --color-brand-600: #cf4219;
+  --color-brand-700: #b23a12;
+
+  /* Graphite ramp. 900 primary text, 700 secondary, 500 muted, 300 faint. */
+  --color-ink-50: #f6f6f7;
+  --color-ink-100: #ececef;
+  --color-ink-300: #6a6a73;
+  --color-ink-500: #52525b;
+  --color-ink-700: #3a3a41;
+  --color-ink-800: #232327;
+  --color-ink-900: #111113;
+
+  --color-canvas: #f4f4f5;
+  --color-surface: #ffffff;
+  --color-line: rgb(17 17 19 / 0.10);
+  --color-line-strong: rgb(17 17 19 / 0.18);
+}
+
+[data-theme="dark"] {
+  --color-brand-50: #2a1912;
+  --color-brand-100: #3a2016;
+  --color-brand-200: #55301f;
+  --color-brand-300: #8a4a2c;
+  --color-brand-600: #d9481c;
+  --color-brand-700: #ffa27e;
+
+  --color-ink-50: #1f1f23;
+  --color-ink-100: #2a2a2f;
+  --color-ink-300: #8e8e98;
+  --color-ink-500: #b4b4bd;
+  --color-ink-700: #d0d0d6;
+  --color-ink-800: #e6e6ea;
+  --color-ink-900: #f5f5f7;
+
+  --color-canvas: #0f0f11;
+  --color-surface: #161618;
+  --color-line: rgb(245 245 247 / 0.10);
+  --color-line-strong: rgb(245 245 247 / 0.18);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-canvas);
+  color: var(--color-ink-900);
+  font-family: var(--font-sans);
+  font-feature-settings: "cv11", "ss01";
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  overflow: hidden;
+}
+
+button {
+  cursor: pointer;
+}
+button:disabled {
+  cursor: not-allowed;
+}
+
+/* In the base layer so a utility such as focus:outline-none on a text box wins.
+   Text boxes show focus with their own border; buttons and links get this ring. */
+@layer base {
+  :focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--color-brand-600) 55%, transparent);
+    outline-offset: 2px;
+  }
+  textarea:focus-visible,
+  input:not([type="checkbox"]):not([type="radio"]):focus-visible {
+    outline: none;
+  }
+}
+
+::selection {
+  background: color-mix(in srgb, var(--color-brand-600) 22%, transparent);
+}
+
+/* Quiet scrollbars that match the theme on every OS. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line-strong) transparent;
+}
+
+@keyframes enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+.animate-enter {
+  animation: enter 220ms var(--ease-out) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    transition-duration: 1ms !important;
+  }
+}
