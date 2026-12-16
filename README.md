@@ -10,6 +10,8 @@ People sign in with their Rankyfy email and password. They then get the same cha
 - edit (with history), unsend, remove for everyone (owner or lead), and delete for me
 - AI summaries for the owner, team leads, managers, and roles granted Chat Summaries
 - unread counts in the list, the window title and the dock or taskbar badge
+- notifications for messages that arrive while the app is in the background; muted conversations only notify for a mention
+- stays in the tray when its window is closed, while signed in (Settings can turn this and notifications off); quit from the tray icon
 
 ## Develop
 
@@ -42,14 +44,14 @@ Build each OS on that OS (or in CI): `.msi`/`.exe` on Windows, `.dmg`/`.app` on 
 
 The Linux files land in `src-tauri/target/release/bundle/{deb,rpm,appimage}/`.
 
-`.github/workflows/installers.yml` builds all of them on GitHub's Windows, macOS and Linux machines. Run it from the Actions tab with "Run workflow", or push a tag like `v0.1.1`. The run installs and opens the app on Windows, and opens it on macOS, before it offers the files. Each OS's installers appear on the run page as an artifact to download.
+`.github/workflows/installers.yml` builds all of them on GitHub's Windows, macOS and Linux machines. Run it from the Actions tab with "Run workflow", or push a tag like `v0.1.2`. The run installs and opens the app on Windows, and opens it on macOS, before it offers the files. Each OS's installers appear on the run page as an artifact to download.
 
 Install on Linux:
 
 ```sh
-sudo apt install ./"Rankyfy Task_0.1.1_amd64.deb"       # Ubuntu, Debian
-sudo dnf install ./"Rankyfy Task-0.1.1-1.x86_64.rpm"     # Fedora, RHEL
-chmod +x "Rankyfy Task_0.1.1_amd64.AppImage" && ./"Rankyfy Task_0.1.1_amd64.AppImage"
+sudo apt install ./"Rankyfy Task_0.1.2_amd64.deb"       # Ubuntu, Debian
+sudo dnf install ./"Rankyfy Task-0.1.2-1.x86_64.rpm"     # Fedora, RHEL
+chmod +x "Rankyfy Task_0.1.2_amd64.AppImage" && ./"Rankyfy Task_0.1.2_amd64.AppImage"
 ```
 
 The installers are not code-signed yet. Windows SmartScreen shows "Windows protected your PC": choose More info, then Run anyway. macOS says the app "cannot be opened": right-click it in Applications and choose Open, or run `xattr -dr com.apple.quarantine "/Applications/Rankyfy Task.app"`. Signing needs a Windows code-signing certificate and an Apple Developer ID.

@@ -41,6 +41,15 @@ $entry = Check-Entry
 $folder = $entry.InstallLocation.Trim('"')
 $exe = Join-Path $folder "taskmanagement.exe"
 $app = Open-App $exe
+$second = Start-Process $exe -PassThru
+if (-not $second.WaitForExit(20000)) { throw "A second launch opened a second copy" }
+if ($app.HasExited) { throw "A second launch closed the first copy" }
+Write-Host "  a second launch keeps one copy"
+# Signed out, closing the window quits. (Signed in, it stays in the tray.)
+$null = $app.CloseMainWindow()
+if (-not $app.WaitForExit(20000)) { throw "Closing the window while signed out did not quit" }
+Write-Host "  closing while signed out quits"
+$app = Open-App $exe
 Run $setup "/S"
 Write-Host "  installed again over the running app"
 Get-Process taskmanagement -ErrorAction SilentlyContinue | Stop-Process -Force

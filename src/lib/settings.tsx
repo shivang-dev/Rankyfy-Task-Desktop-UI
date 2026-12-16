@@ -14,6 +14,10 @@ export interface Settings {
   detailsByDefault: boolean;
   /** Flash the window or dock when a message arrives in the background. */
   flashOnMessage: boolean;
+  /** Show a notification for messages that arrive in the background. */
+  notify: boolean;
+  /** Closing the window leaves the app in the tray, so alerts keep coming. */
+  keepRunning: boolean;
   sidebarWidth: number;
   sidebarCollapsed: boolean;
 }
@@ -30,6 +34,8 @@ const DEFAULTS: Settings = {
   sendWith: "enter",
   detailsByDefault: true,
   flashOnMessage: true,
+  notify: true,
+  keepRunning: true,
   sidebarWidth: 288,
   sidebarCollapsed: false,
 };

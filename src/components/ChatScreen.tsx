@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, CalendarDays, Hash, LogOut, PanelLeft, PanelRight, PlugZap, ScrollText, Search, Settings2 } from "lucide-react";
-import { isTauri } from "@tauri-apps/api/core";
-import { getCurrentWindow, UserAttentionType } from "@tauri-apps/api/window";
 
 import logo from "../assets/logo.png";
+import { flashWindow, keepRunning, newAlerts, seenNow, showAlerts, showUnread, type Seen } from "../lib/alerts";
 import { useAuth, type Me } from "../lib/auth";
 import { summaryAccess, type ChatMessage } from "../lib/chat";
 import { cn, dayDate, dayLabel, listTime, snippet } from "../lib/format";
@@ -96,20 +95,28 @@ export function ChatScreen({ me }: { me: Me }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chat.channels.length]);
 
-  /* ── unread in the window title, dock badge and attention ── */
-  const lastUnread = useRef(0);
+  /* ── unread in the window title and on the app icon ── */
+  useEffect(() => showUnread(chat.totalUnread), [chat.totalUnread]);
+  useEffect(() => () => showUnread(0), []);
+
+  /* ── notifications, for what arrives while they are not looking ── */
+  const seen = useRef<Seen | null>(null);
   useEffect(() => {
-    const n = chat.totalUnread;
-    const title = n > 0 ? `(${n}) Rankyfy Task` : "Rankyfy Task";
-    document.title = title;
-    if (isTauri()) {
-      const win = getCurrentWindow();
-      void win.setTitle(title).catch(() => {});
-      void win.setBadgeCount(n > 0 ? n : undefined).catch(() => {});
-      if (settings.flashOnMessage && n > lastUnread.current && !document.hasFocus()) void win.requestUserAttention(UserAttentionType.Informational).catch(() => {});
-    }
-    lastUnread.current = n;
-  }, [chat.totalUnread, settings.flashOnMessage]);
+    if (chat.status !== "ready") return;
+    const before = seen.current;
+    seen.current = seenNow(chat.channels);
+    if (!before || chat.isLooking) return;
+    const alerts = newAlerts(before, chat.channels, me.id);
+    if (alerts.length === 0) return;
+    if (settings.notify) showAlerts(alerts);
+    if (settings.flashOnMessage) flashWindow();
+  }, [chat.status, chat.channels, chat.isLooking, me.id, settings.notify, settings.flashOnMessage]);
+
+  /* ── closing the window keeps the app in the tray, while signed in ── */
+  useEffect(() => {
+    keepRunning(settings.keepRunning);
+    return () => keepRunning(false);
+  }, [settings.keepRunning]);
 
   /* ── conversation list ── */
   const [query, setQuery] = useState("");

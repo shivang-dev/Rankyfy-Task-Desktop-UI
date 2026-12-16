@@ -1,9 +1,22 @@
 use std::sync::LazyLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use reqwest::{Client, Method};
 use serde::Serialize;
 use serde_json::Value;
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Emitter, Manager, WindowEvent};
+use tauri_plugin_notification::NotificationExt;
+use tauri_plugin_window_state::StateFlags;
+
+/// How often the page is told to look for new messages.
+const TICK: Duration = Duration::from_secs(10);
+
+/// Whether closing the window hides it and keeps the app running. The page
+/// turns it on once someone is signed in, unless they chose otherwise.
+static KEEP_RUNNING: AtomicBool = AtomicBool::new(false);
 
 /// Where the API is. Production unless a build points it elsewhere.
 const DEFAULT_TARGET: &str = "https://api.rankyfy.com";
@@ -80,6 +93,50 @@ async fn upload(request: tauri::ipc::Request<'_>) -> Result<u16, String> {
     Ok(response.status().as_u16())
 }
 
+#[tauri::command]
+fn keep_running(on: bool) {
+    KEEP_RUNNING.store(on, Ordering::Relaxed);
+}
+
+/// Shows a notification from the operating system.
+#[tauri::command]
+fn notify(app: AppHandle, title: String, body: String) -> Result<(), String> {
+    app.notification().builder().title(title).body(body).show().map_err(|error| error.to_string())
+}
+
+/// Brings the window back from the tray, the taskbar or behind other windows.
+fn show_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+fn add_tray(app: &AppHandle) -> tauri::Result<()> {
+    let open = MenuItem::with_id(app, "open", "Open Rankyfy Task", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+    let mut tray = TrayIconBuilder::with_id("main")
+        .tooltip("Rankyfy Task")
+        .menu(&Menu::with_items(app, &[&open, &quit])?)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "open" => show_window(app),
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                show_window(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        tray = tray.icon(icon.clone());
+    }
+    tray.build(app)?;
+    Ok(())
+}
+
 /// Lets the page record voice and video clips. WebKitGTK keeps the
 /// microphone and camera off unless the app turns them on and says yes.
 #[cfg(target_os = "linux")]
@@ -105,17 +162,47 @@ fn allow_media(window: &tauri::WebviewWindow) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // First, so a second launch stops here and shows the window already open.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_window(app)))
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         // Remembers each window's size, position and maximised state between launches.
-        .plugin(tauri_plugin_window_state::Builder::default().build())
-        .setup(|_app| {
+        // Not whether it was hidden: the app always opens with its window.
+        .plugin(tauri_plugin_window_state::Builder::default().with_state_flags(StateFlags::all() - StateFlags::VISIBLE).build())
+        .setup(|app| {
+            if let Err(error) = add_tray(app.handle()) {
+                eprintln!("no tray icon: {error}");
+            }
+            // Timers in a hidden page are slowed down or stopped, so the app keeps the time.
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                loop {
+                    std::thread::sleep(TICK);
+                    let _ = handle.emit("tick", ());
+                }
+            });
             #[cfg(target_os = "linux")]
-            if let Some(window) = tauri::Manager::get_webview_window(_app, "main") {
+            if let Some(window) = app.get_webview_window("main") {
                 allow_media(&window);
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![api, upload])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                if KEEP_RUNNING.load(Ordering::Relaxed) {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
+        .invoke_handler(tauri::generate_handler![api, upload, notify, keep_running])
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(|_app, _event| {
+            // Clicking the Dock icon brings the window back.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _event {
+                show_window(_app);
+            }
+        });
 }

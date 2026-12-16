@@ -105,8 +105,14 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
               ]}
             />
           </Row>
+          <Row title="Show notifications" hint="When a message arrives and you are not looking at the app">
+            <Switch label="Show notifications" checked={settings.notify} onChange={(v) => set("notify", v)} />
+          </Row>
           <Row title="Flash the window for new messages" hint="When the app is in the background">
             <Switch label="Flash the window for new messages" checked={settings.flashOnMessage} onChange={(v) => set("flashOnMessage", v)} />
+          </Row>
+          <Row title="Keep running when closed" hint="Messages still reach you. Quit from the Rankyfy Task tray icon">
+            <Switch label="Keep running when closed" checked={settings.keepRunning} onChange={(v) => set("keepRunning", v)} />
           </Row>
         </Group>
 

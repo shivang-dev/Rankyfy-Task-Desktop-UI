@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 
 import {
   deleteMessage,
@@ -32,6 +34,7 @@ export interface Channel {
   members: ChatPerson[];
   unread: number;
   mentioned: boolean;
+  muted: boolean;
   lastMessage: ChatMessage | null;
   updatedAt: number;
 }
@@ -40,6 +43,24 @@ const LIST_POLL_MS = 10_000;
 const THREAD_POLL_MS = 4_000;
 
 const visible = () => document.visibilityState === "visible";
+/** Whether this person is looking at the app, not just leaving it open behind another one. */
+const looking = () => visible() && document.hasFocus();
+
+function useLooking() {
+  const [now, setNow] = useState(looking);
+  useEffect(() => {
+    const update = () => setNow(looking());
+    window.addEventListener("focus", update);
+    window.addEventListener("blur", update);
+    document.addEventListener("visibilitychange", update);
+    return () => {
+      window.removeEventListener("focus", update);
+      window.removeEventListener("blur", update);
+      document.removeEventListener("visibilitychange", update);
+    };
+  }, []);
+  return now;
+}
 
 /** Chat state: the conversation list, the open conversation, and what can be done in it. */
 export function useChat(me: { id: string; name: string }) {
@@ -50,7 +71,10 @@ export function useChat(me: { id: string; name: string }) {
   const [extraDms, setExtraDms] = useState<ChatPerson[]>([]);
 
   /* ── conversation list ── */
+  const listBusy = useRef(false);
   const loadList = useCallback(async () => {
+    if (listBusy.current) return;
+    listBusy.current = true;
     try {
       setConversations(await listConversations());
       setStatus("ready");
@@ -58,16 +82,21 @@ export function useChat(me: { id: string; name: string }) {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Chat could not load.");
       setStatus((now) => (now === "ready" ? "ready" : "error"));
+    } finally {
+      listBusy.current = false;
     }
   }, []);
 
   useEffect(() => {
     void loadList();
-    const t = window.setInterval(() => visible() && void loadList(), LIST_POLL_MS);
+    // The app ticks even while its window is hidden, so alerts keep coming.
+    const ticks = isTauri() ? listen("tick", () => void loadList()) : null;
+    const t = ticks ? undefined : window.setInterval(() => visible() && void loadList(), LIST_POLL_MS);
     const onFocus = () => void loadList();
     window.addEventListener("focus", onFocus);
     return () => {
       window.clearInterval(t);
+      void ticks?.then((stop) => stop());
       window.removeEventListener("focus", onFocus);
     };
   }, [loadList]);
@@ -92,6 +121,7 @@ export function useChat(me: { id: string; name: string }) {
         members,
         unread: c.unread_count,
         mentioned: c.mentioned,
+        muted: c.muted,
         lastMessage: c.last_message,
         updatedAt: new Date(c.updated_at).getTime(),
       };
@@ -118,6 +148,7 @@ export function useChat(me: { id: string; name: string }) {
         members: [p, { id: me.id, name: me.name }],
         unread: 0,
         mentioned: false,
+        muted: false,
         lastMessage: null,
         updatedAt: 0,
       });
@@ -148,7 +179,7 @@ export function useChat(me: { id: string; name: string }) {
         return new Map(prev).set(id, [...list, ...pending]);
       });
       const last = list[list.length - 1];
-      if (!onDay && last && visible() && !seenRef.current.has(last.id)) {
+      if (!onDay && last && looking() && !seenRef.current.has(last.id)) {
         seenRef.current.add(last.id);
         markRead(id, last.id)
           .then(() => setConversations((prev) => prev.map((c) => (c.id === id ? { ...c, unread_count: 0, mentioned: false } : c))))
@@ -168,6 +199,14 @@ export function useChat(me: { id: string; name: string }) {
     const t = window.setInterval(() => visible() && void loadThread(openId, true), THREAD_POLL_MS);
     return () => window.clearInterval(t);
   }, [status, openId, loadThread, day]);
+
+  // Back at the app: show what came meanwhile, and only now mark it read.
+  const isLooking = useLooking();
+  useEffect(() => {
+    if (isLooking && status === "ready" && openId && !day) void loadThread(openId, true);
+    // Only on coming back; opening a conversation loads it above.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLooking]);
 
   const openCount = openId ? (messages.get(openId)?.length ?? 0) : 0;
   useEffect(() => {
@@ -267,7 +306,7 @@ export function useChat(me: { id: string; name: string }) {
     });
   }, []);
 
-  const totalUnread = channels.reduce((n, c) => n + (c.key === openKey ? 0 : c.unread), 0);
+  const totalUnread = channels.reduce((n, c) => n + (isLooking && c.key === openKey ? 0 : c.unread), 0);
 
   return {
     status,
@@ -287,6 +326,7 @@ export function useChat(me: { id: string; name: string }) {
     edit,
     unsend,
     hide,
+    isLooking,
     totalUnread,
   };
 }
