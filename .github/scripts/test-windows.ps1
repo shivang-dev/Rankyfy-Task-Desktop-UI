@@ -54,6 +54,9 @@ if ((Find-Entry) -or (Test-Path $exe)) { throw "setup.exe left the app behind af
 Write-Host "  uninstalled cleanly"
 
 Write-Host "msi"
+# setup.exe remembers its folder after uninstall and the msi would reuse it.
+# Forget it, so the msi runs as it would on a computer that never had the app.
+Remove-Item "HKCU:\Software\Rankyfy\Rankyfy Task" -Recurse -ErrorAction SilentlyContinue
 $msi = (Get-Item "$bundle/msi/*_${version}_*.msi").FullName
 Run "msiexec.exe" "/i `"$msi`" /qn /norestart"
 $null = Check-Entry
