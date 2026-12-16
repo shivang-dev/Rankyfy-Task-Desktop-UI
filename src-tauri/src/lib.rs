@@ -1,3 +1,6 @@
+mod live;
+mod voice;
+
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -36,6 +39,10 @@ static CLIENT: LazyLock<Client> = LazyLock::new(|| {
         .expect("http client")
 });
 
+fn base() -> &'static str {
+    if TARGET.is_empty() { DEFAULT_TARGET } else { TARGET.trim_end_matches('/') }
+}
+
 #[derive(Serialize)]
 struct Reply {
     status: u16,
@@ -49,9 +56,8 @@ async fn api(method: String, path: String, body: Option<Value>, token: Option<St
         return Err("bad path".into());
     }
     let method = Method::from_bytes(method.to_uppercase().as_bytes()).map_err(|_| "bad method".to_owned())?;
-    let base = if TARGET.is_empty() { DEFAULT_TARGET } else { TARGET.trim_end_matches('/') };
     let mut request = CLIENT
-        .request(method, format!("{base}/api{path}"))
+        .request(method, format!("{}/api{path}", base()))
         .header("Accept", "application/json")
         .header("Origin", APP_ORIGIN);
     if let Some(token) = token.filter(|t| !t.is_empty()) {
@@ -195,7 +201,7 @@ pub fn run() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![api, upload, notify, keep_running])
+        .invoke_handler(tauri::generate_handler![api, upload, notify, keep_running, live::watch, live::unwatch, voice::can_speak, voice::speak])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
         .run(|_app, _event| {

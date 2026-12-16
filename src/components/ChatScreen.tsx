@@ -7,15 +7,19 @@ import { useAuth, type Me } from "../lib/auth";
 import { summaryAccess, type ChatMessage } from "../lib/chat";
 import { cn, dayDate, dayLabel, listTime, snippet } from "../lib/format";
 import { plainText } from "../lib/markdown";
+import { isUrgent, useNotifications, type Notice } from "../lib/notifications";
 import { MOD, SIDEBAR_MAX, SIDEBAR_MIN, useSettings } from "../lib/settings";
+import { playSound, shake, speak } from "../lib/sound";
 import { listMyTasks, type Task } from "../lib/tasks";
 import { useChat, type Channel } from "../lib/use-chat";
 import { Composer } from "./Composer";
-import { MessageList, type MessageActions } from "./MessageList";
+import { MessageList, WEB_APP, type MessageActions } from "./MessageList";
+import { BellButton, NotificationsDialog } from "./Notifications";
 import { DetailsPane, EditsPane, SummaryPane, ThreadPane, pane } from "./Panes";
 import { TaskPane } from "./TaskPane";
 import { SettingsDialog } from "./SettingsDialog";
-import { Avatar, IconButton, Kbd, ProjectMark, useConfirm, useToast } from "./ui";
+import { useHelp } from "./Help";
+import { Avatar, IconButton, Kbd, ProjectMark, openExternal, useConfirm, useToast } from "./ui";
 
 type Side =
   | { kind: "details" }
@@ -55,16 +59,17 @@ export function ChatScreen({ me }: { me: Me }) {
 
   /* ── tasks, for cards, the picker and the details pane ── */
   const [tasks, setTasks] = useState<Task[]>([]);
-  useEffect(() => {
-    let alive = true;
-    const load = () => listMyTasks().then((list) => alive && setTasks(list)).catch(() => {});
-    void load();
-    const t = window.setInterval(load, TASKS_POLL_MS);
-    return () => {
-      alive = false;
-      window.clearInterval(t);
-    };
+  const loadTasks = useCallback(async () => {
+    const list = await listMyTasks();
+    setTasks(list);
+    return list;
   }, []);
+  useEffect(() => {
+    const load = () => void loadTasks().catch(() => {});
+    load();
+    const t = window.setInterval(load, TASKS_POLL_MS);
+    return () => window.clearInterval(t);
+  }, [loadTasks]);
   const taskById = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
 
   /* ── who may summarise: the server decides ── */
@@ -84,7 +89,8 @@ export function ChatScreen({ me }: { me: Me }) {
 
   /* ── narrow windows show the list or the conversation ── */
   const [listOnNarrow, setListOnNarrow] = useState(true);
-  const showList = narrow ? listOnNarrow || !chat.open : !settings.sidebarCollapsed;
+  // A task opened from a notification is shown without a conversation behind it.
+  const showList = narrow ? (listOnNarrow || !chat.open) && side?.kind !== "task" : !settings.sidebarCollapsed;
   const showConversation = !narrow || !showList;
 
   // Open the most recent conversation once the list is there (wide windows only).
@@ -95,22 +101,78 @@ export function ChatScreen({ me }: { me: Me }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chat.channels.length]);
 
+  /* ── the bell: task alerts and everything else that is not a chat message ── */
+  const [showBell, setShowBell] = useState(false);
+  const bell = useNotifications((fresh) => {
+    const urgent = fresh.some(isUrgent);
+    if (settings.sound) playSound(urgent ? "urgent" : "alert");
+    if (settings.shake) shake(urgent);
+    const first = fresh.find(isUrgent) ?? fresh[0];
+    const text = fresh.length > 1 ? `${first.title}, and ${fresh.length - 1} more` : first.title;
+    if (settings.speak) speak(urgent ? `Needs your attention. ${text}` : text);
+    void loadTasks().catch(() => {});
+    if (chat.isLooking) {
+      if (!showBell) toast(text, urgent ? "error" : "info");
+      return;
+    }
+    if (settings.notify) {
+      showAlerts(
+        fresh.length > 3
+          ? [{ title: urgent ? "Needs your attention" : "Rankyfy Task", body: text }]
+          : fresh.map((n) => ({ title: n.title, body: isUrgent(n) ? `Needs your attention. ${n.description}` : n.description })),
+      );
+    }
+    if (settings.flashOnMessage) flashWindow();
+  });
+  const { readTask } = bell;
+  const shownTask = side?.kind === "task" ? side.task.id : null;
+  useEffect(() => {
+    if (shownTask) readTask(shownTask);
+  }, [shownTask, readTask]);
+
+  const help = useHelp();
+  const openNotice = async (n: Notice) => {
+    bell.read(n);
+    setShowBell(false);
+    if (n.entity_type === "task" && n.entity_id) {
+      const has = (list: Task[]) => list.find((t) => t.id === n.entity_id);
+      const task = has(tasks) ?? has(await loadTasks().catch(() => []));
+      if (task) {
+        setSide({ kind: "task", task, from: null });
+        return;
+      }
+      // The web app would not open it either. A link to its project still helps.
+      if (!n.action_url.startsWith("/dashboard/projects/")) {
+        toast("This task is not assigned to you or your team, so it cannot be opened", "info", { label: "Who to ask", run: () => help("access") });
+        return;
+      }
+    }
+    // The rest has no place in this app.
+    if (n.action_url.startsWith("/")) openExternal(`${WEB_APP}${n.action_url}`);
+  };
+
   /* ── unread in the window title and on the app icon ── */
-  useEffect(() => showUnread(chat.totalUnread), [chat.totalUnread]);
+  const allUnread = chat.totalUnread + bell.unread;
+  useEffect(() => showUnread(allUnread), [allUnread]);
   useEffect(() => () => showUnread(0), []);
 
-  /* ── notifications, for what arrives while they are not looking ── */
+  /* ── new messages: a sound, and a notification while they are not looking ── */
   const seen = useRef<Seen | null>(null);
   useEffect(() => {
     if (chat.status !== "ready") return;
     const before = seen.current;
     seen.current = seenNow(chat.channels);
-    if (!before || chat.isLooking) return;
-    const alerts = newAlerts(before, chat.channels, me.id);
+    if (!before) return;
+    // The open conversation is in front of them already.
+    const unseen = chat.isLooking ? chat.channels.filter((c) => c.key !== openKey) : chat.channels;
+    const alerts = newAlerts(before, unseen, me.id);
     if (alerts.length === 0) return;
+    if (settings.sound) playSound("message");
+    if (chat.isLooking) return;
+    if (settings.shake) shake();
     if (settings.notify) showAlerts(alerts);
     if (settings.flashOnMessage) flashWindow();
-  }, [chat.status, chat.channels, chat.isLooking, me.id, settings.notify, settings.flashOnMessage]);
+  }, [chat.status, chat.channels, chat.isLooking, me.id, openKey, settings.notify, settings.sound, settings.shake, settings.flashOnMessage]);
 
   /* ── closing the window keeps the app in the tray, while signed in ── */
   useEffect(() => {
@@ -219,6 +281,7 @@ export function ChatScreen({ me }: { me: Me }) {
           <div className="flex h-14 shrink-0 items-center gap-2.5 px-4">
             <img src={logo} alt="" className="size-7 object-contain" />
             <span className="flex-1 truncate text-[15px] font-semibold">Rankyfy Task</span>
+            <BellButton unread={bell.unread} onClick={() => setShowBell(true)} />
             {!narrow && (
               <IconButton label="Hide sidebar" shortcut={`${MOD} B`} onClick={() => set("sidebarCollapsed", true)}>
                 <PanelLeft className="size-4" strokeWidth={1.75} />
@@ -371,6 +434,7 @@ export function ChatScreen({ me }: { me: Me }) {
                       <span className="max-sm:hidden">Summarize</span>
                     </button>
                   )}
+                  {!showList && <BellButton unread={bell.unread} onClick={() => setShowBell(true)} />}
                   <IconButton label="Details" active={side?.kind === "details"} onClick={() => toggleSide("details")}>
                     <PanelRight className="size-4" strokeWidth={1.75} />
                   </IconButton>
@@ -418,7 +482,7 @@ export function ChatScreen({ me }: { me: Me }) {
           </div>
 
           {/* ── thread, summary, edits or details ── */}
-          {open && side?.kind === "task" ? (
+          {side?.kind === "task" ? (
             <TaskPane
               className={pane}
               task={taskById.get(side.task.id) ?? side.task}
@@ -429,7 +493,7 @@ export function ChatScreen({ me }: { me: Me }) {
               onBack={side.from ? () => setSide(side.from) : undefined}
               onClose={() => setSide(null)}
               onShare={
-                open.conversationId
+                open?.conversationId
                   ? (t) => {
                       setLinkTask({ task: t, key: open.key });
                       if (narrow || !wide) setSide(null);
@@ -475,7 +539,8 @@ export function ChatScreen({ me }: { me: Me }) {
         </section>
       )}
 
-      {showSettings && <SettingsDialog onClose={() => setShowSettings(false)} />}
+      {showBell && <NotificationsDialog bell={bell} onOpen={(n) => void openNotice(n)} onClose={() => setShowBell(false)} />}
+      {showSettings && <SettingsDialog isOwner={isOwner} onClose={() => setShowSettings(false)} />}
     </div>
   );
 }

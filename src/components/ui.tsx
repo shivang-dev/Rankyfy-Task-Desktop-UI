@@ -117,15 +117,16 @@ export function Segmented<T extends string>({ value, options, onChange, label }:
   );
 }
 
-export function Switch({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
+export function Switch({ checked, onChange, label, disabled }: { checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) {
   return (
     <button
       type="button"
       role="switch"
       aria-checked={checked}
       aria-label={label}
+      disabled={disabled}
       onClick={() => onChange(!checked)}
-      className={cn("relative h-5 w-9 shrink-0 rounded-full transition-colors duration-150", checked ? "bg-brand-600" : "bg-ink-300/60")}
+      className={cn("relative h-5 w-9 shrink-0 rounded-full transition-colors duration-150 disabled:opacity-50", checked ? "bg-brand-600" : "bg-ink-300/60")}
     >
       <span className={cn("absolute top-0.5 left-0.5 size-4 rounded-full bg-white shadow-sm transition-transform duration-150", checked && "translate-x-4")} />
     </button>
@@ -134,17 +135,18 @@ export function Switch({ checked, onChange, label }: { checked: boolean; onChang
 
 /* ── toasts ── */
 
-type Toast = { id: number; text: string; tone: "error" | "info" };
-const ToastContext = createContext<(text: string, tone?: Toast["tone"]) => void>(() => {});
+type ToastAction = { label: string; run: () => void };
+type Toast = { id: number; text: string; tone: "error" | "info"; action?: ToastAction };
+const ToastContext = createContext<(text: string, tone?: Toast["tone"], action?: ToastAction) => void>(() => {});
 export const useToast = () => useContext(ToastContext);
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const next = useRef(0);
-  const show = useCallback((text: string, tone: Toast["tone"] = "error") => {
+  const show = useCallback((text: string, tone: Toast["tone"] = "error", action?: ToastAction) => {
     const id = ++next.current;
-    setToasts((prev) => [...prev.slice(-2), { id, text, tone }]);
-    window.setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== id)), 4500);
+    setToasts((prev) => [...prev.slice(-2), { id, text, tone, action }]);
+    window.setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== id)), action ? 9000 : 4500);
   }, []);
   return (
     <ToastContext.Provider value={show}>
@@ -159,6 +161,18 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             )}
           >
             {t.text}
+            {t.action && (
+              <button
+                type="button"
+                onClick={() => {
+                  t.action?.run();
+                  setToasts((prev) => prev.filter((one) => one.id !== t.id));
+                }}
+                className="ml-3 underline underline-offset-2 hover:opacity-80"
+              >
+                {t.action.label}
+              </button>
+            )}
           </div>
         ))}
       </div>

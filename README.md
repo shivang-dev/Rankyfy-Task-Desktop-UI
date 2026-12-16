@@ -10,7 +10,11 @@ People sign in with their Rankyfy email and password. They then get the same cha
 - edit (with history), unsend, remove for everyone (owner or lead), and delete for me
 - AI summaries for the owner, team leads, managers, and roles granted Chat Summaries
 - unread counts in the list, the window title and the dock or taskbar badge
-- notifications for messages that arrive while the app is in the background; muted conversations only notify for a mention
+- a bell with task alerts: new, due, overdue and waiting tasks, and "Needs your attention" when no manager opened one in time. They arrive live over gRPC
+- a sound, a voice and a shake of the window for new alerts, each with its own switch in Settings
+- the workspace's task alert rules in Settings, for the Root User only
+- who to ask, with their email, when the plan or a permission stops someone: Team Leader, then management, then the Account Owner
+- notifications for messages and alerts that arrive while the app is in the background; muted conversations only notify for a mention
 - stays in the tray when its window is closed, while signed in (Settings can turn this and notifications off); quit from the tray icon
 
 ## Develop
@@ -26,7 +30,7 @@ npm run tauri dev
 npm run tauri build
 ```
 
-No keys or config files are needed. Every API call goes through the `api` command in `src-tauri/src/lib.rs`. That command sends the fixed origin `tauri://localhost`, and the server trusts this origin through `CORS_ORIGINS`, the same way it trusts the browser extensions. The origin is the same in dev and release, on every OS, and whatever port the UI runs on. Nothing secret ships inside the app.
+No keys or config files are needed. Every API call goes through the `api` command in `src-tauri/src/lib.rs`, and live notifications come over one gRPC-Web stream in `src-tauri/src/live.rs`. Its messages are written by hand there and must match `protobuf/agency.proto` in the backend. Both send the fixed origin `tauri://localhost`, and the server trusts this origin through `CORS_ORIGINS`, the same way it trusts the browser extensions. The origin is the same in dev and release, on every OS, and whatever port the UI runs on. Nothing secret ships inside the app.
 
 The API address defaults to `https://api.rankyfy.com`. To build against another one, such as staging, set `RANKYFY_API_TARGET` (see `.env.example`).
 
@@ -44,14 +48,14 @@ Build each OS on that OS (or in CI): `.msi`/`.exe` on Windows, `.dmg`/`.app` on 
 
 The Linux files land in `src-tauri/target/release/bundle/{deb,rpm,appimage}/`.
 
-`.github/workflows/installers.yml` builds all of them on GitHub's Windows, macOS and Linux machines. Run it from the Actions tab with "Run workflow", or push a tag like `v0.1.2`. The run installs and opens the app on Windows, and opens it on macOS, before it offers the files. Each OS's installers appear on the run page as an artifact to download.
+`.github/workflows/installers.yml` builds all of them on GitHub's Windows, macOS and Linux machines. Run it from the Actions tab with "Run workflow", or push a tag like `v0.1.3`. The run installs and opens the app on Windows, and opens it on macOS, before it offers the files. Each OS's installers appear on the run page as an artifact to download.
 
 Install on Linux:
 
 ```sh
-sudo apt install ./"Rankyfy Task_0.1.2_amd64.deb"       # Ubuntu, Debian
-sudo dnf install ./"Rankyfy Task-0.1.2-1.x86_64.rpm"     # Fedora, RHEL
-chmod +x "Rankyfy Task_0.1.2_amd64.AppImage" && ./"Rankyfy Task_0.1.2_amd64.AppImage"
+sudo apt install ./"Rankyfy Task_0.1.3_amd64.deb"       # Ubuntu, Debian
+sudo dnf install ./"Rankyfy Task-0.1.3-1.x86_64.rpm"     # Fedora, RHEL
+chmod +x "Rankyfy Task_0.1.3_amd64.AppImage" && ./"Rankyfy Task_0.1.3_amd64.AppImage"
 ```
 
 The installers are not code-signed yet. Windows SmartScreen shows "Windows protected your PC": choose More info, then Run anyway. macOS says the app "cannot be opened": right-click it in Applications and choose Open, or run `xattr -dr com.apple.quarantine "/Applications/Rankyfy Task.app"`. Signing needs a Windows code-signing certificate and an Apple Developer ID.

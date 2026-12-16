@@ -112,6 +112,40 @@ button:disabled {
   animation: enter 220ms var(--ease-out) both;
 }
 
+/* A new alert: the app shakes and its bell rings, as a computer cannot vibrate. */
+@keyframes shake {
+  20%,
+  60% {
+    transform: translateX(-5px);
+  }
+  40%,
+  80% {
+    transform: translateX(5px);
+  }
+}
+@keyframes ring {
+  20%,
+  60% {
+    transform: rotate(-16deg);
+  }
+  40%,
+  80% {
+    transform: rotate(16deg);
+  }
+}
+[data-shake] #root {
+  animation: shake 300ms linear 2;
+}
+[data-shake="urgent"] #root {
+  animation-iteration-count: 4;
+}
+[data-shake] .bell-icon {
+  animation: ring 350ms linear 2;
+}
+[data-shake="urgent"] .bell-icon {
+  animation-iteration-count: 4;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

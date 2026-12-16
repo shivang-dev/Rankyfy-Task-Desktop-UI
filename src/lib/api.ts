@@ -1,4 +1,4 @@
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 
 /**
  * The Rankyfy API. Sign-in gives a refresh token, kept on this device; each
@@ -50,6 +50,26 @@ export function onSignedOut(listener: () => void): () => void {
   return () => signedOutListeners.delete(listener);
 }
 
+/** What stopped someone: the workspace's plan, or a permission they lack. */
+export type Refusal = "plan" | "access";
+const refusedListeners = new Set<(why: Refusal) => void>();
+
+/** Called when the server refuses something the person did, not what the app reads by itself. */
+export function onRefused(listener: (why: Refusal) => void): () => void {
+  refusedListeners.add(listener);
+  return () => refusedListeners.delete(listener);
+}
+
+async function noteRefusal(method: string, path: string, res: Response) {
+  if (method === "GET" || /\/read$/.test(path) || ![402, 403, 429].includes(res.status)) return;
+  const body = (await res.clone().json().catch(() => null)) as { detail?: { code?: string } | string } | null;
+  const detail = body?.detail;
+  // A 429 that is not about the plan only means "too fast".
+  const plan = res.status === 402 || (typeof detail === "object" && detail?.code === "feature_limit_reached");
+  if (!plan && res.status !== 403) return;
+  refusedListeners.forEach((listener) => listener(plan ? "plan" : "access"));
+}
+
 /** The server's words for what went wrong. */
 async function problem(res: Response): Promise<string> {
   let body: unknown = null;
@@ -64,6 +84,8 @@ async function problem(res: Response): Promise<string> {
     return "Rankyfy does not recognise the desktop app yet. The server must list tauri://localhost in CORS_ORIGINS.";
   }
   if (typeof b?.detail === "string") return b.detail;
+  const limit = (b?.detail as { message?: unknown } | null | undefined)?.message;
+  if (typeof limit === "string") return limit; // a plan limit
   if (Array.isArray(b?.detail) && typeof b.detail[0]?.msg === "string") return b.detail[0].msg;
   if (typeof b?.message === "string") return b.message;
   if (typeof b?.error === "string") return b.error;
@@ -140,10 +162,64 @@ export async function request<T>(method: string, path: string, body?: unknown): 
       throw new ApiError("Your session ended. Sign in again.", 401);
     }
   }
-  if (!res.ok) throw new ApiError(await problem(res), res.status);
+  if (!res.ok) {
+    await noteRefusal(method, path, res);
+    throw new ApiError(await problem(res), res.status);
+  }
   if (res.status === 204) return undefined as T;
   const data = (await res.json()) as { success?: boolean; data?: T } | T;
   return ((data as { data?: T })?.data ?? data) as T;
+}
+
+let watchers = 0;
+
+export type LiveUpdate<T> = { kind: "created"; data: T } | { kind: "read"; data: { ids: string[] } } | { kind: "heartbeat" } | { kind: "resync" };
+
+/**
+ * Hears of notifications as they happen, over one gRPC stream that is opened
+ * again whenever it ends. `onState` says whether it is open. Returns how to stop.
+ */
+export function watchNotifications<T>(onUpdate: (update: LiveUpdate<T>) => void, onState: (open: boolean) => void): () => void {
+  if (!isTauri()) return () => {}; // a plain browser, for development: the list is polled
+  const id = ++watchers;
+  let stopped = false;
+  let wake = () => {};
+  const pause = (ms: number) =>
+    new Promise<void>((resolve) => {
+      const t = window.setTimeout(resolve, ms);
+      wake = () => {
+        window.clearTimeout(t);
+        resolve();
+      };
+    });
+  void (async () => {
+    let failures = 0;
+    while (!stopped) {
+      try {
+        const token = session?.access ?? (await renew());
+        const channel = new Channel<LiveUpdate<T>>();
+        channel.onmessage = (update) => {
+          if (stopped) return;
+          failures = 0;
+          onState(true);
+          onUpdate(update);
+        };
+        await invoke("watch", { id, token, onUpdate: channel });
+      } catch (err) {
+        failures += 1;
+        if (err === "unauthorized" && !stopped) await renew().catch(() => {});
+      }
+      if (stopped) return;
+      onState(false);
+      // 1, 2, 4 ... 60 seconds, and not everyone at the same moment.
+      await pause(Math.min(60_000, 1_000 * 2 ** failures) * (0.5 + Math.random() / 2));
+    }
+  })();
+  return () => {
+    stopped = true;
+    wake();
+    void invoke("unwatch", { id }).catch(() => {});
+  };
 }
 
 /** Signs in with email and password and keeps the session on this device. */

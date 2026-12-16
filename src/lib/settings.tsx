@@ -14,8 +14,14 @@ export interface Settings {
   detailsByDefault: boolean;
   /** Flash the window or dock when a message arrives in the background. */
   flashOnMessage: boolean;
-  /** Show a notification for messages that arrive in the background. */
+  /** Show a notification for what arrives in the background. */
   notify: boolean;
+  /** Play a sound for what arrives. */
+  sound: boolean;
+  /** Have a voice read task alerts. */
+  speak: boolean;
+  /** Shake the app for what arrives. */
+  shake: boolean;
   /** Closing the window leaves the app in the tray, so alerts keep coming. */
   keepRunning: boolean;
   sidebarWidth: number;
@@ -35,6 +41,9 @@ const DEFAULTS: Settings = {
   detailsByDefault: true,
   flashOnMessage: true,
   notify: true,
+  sound: true,
+  speak: true,
+  shake: true,
   keepRunning: true,
   sidebarWidth: 288,
   sidebarCollapsed: false,

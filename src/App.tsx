@@ -2,6 +2,7 @@ import { Loader2 } from "lucide-react";
 
 import { ChatScreen } from "./components/ChatScreen";
 import { Login } from "./components/Login";
+import { HelpProvider } from "./components/Help";
 import { ConfirmProvider, ToastProvider } from "./components/ui";
 import { AuthProvider, useAuth } from "./lib/auth";
 import { SettingsProvider } from "./lib/settings";
@@ -17,7 +18,11 @@ function Gate() {
     );
   }
   if (state.status === "signed-out") return <Login notice={state.notice} />;
-  return <ChatScreen key={state.me.id} me={state.me} />;
+  return (
+    <HelpProvider key={state.me.id}>
+      <ChatScreen me={state.me} />
+    </HelpProvider>
+  );
 }
 
 export default function App() {
