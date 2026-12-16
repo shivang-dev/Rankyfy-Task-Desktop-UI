@@ -42,19 +42,19 @@ Build each OS on that OS (or in CI): `.msi`/`.exe` on Windows, `.dmg`/`.app` on 
 
 The Linux files land in `src-tauri/target/release/bundle/{deb,rpm,appimage}/`.
 
-`.github/workflows/installers.yml` builds all of them on GitHub's Windows, macOS and Linux machines. Run it from the Actions tab with "Run workflow", or push a tag like `v0.1.0`. Each OS's installers appear on the run page as an artifact to download.
+`.github/workflows/installers.yml` builds all of them on GitHub's Windows, macOS and Linux machines. Run it from the Actions tab with "Run workflow", or push a tag like `v0.1.1`. The run installs and opens the app on Windows, and opens it on macOS, before it offers the files. Each OS's installers appear on the run page as an artifact to download.
 
 Install on Linux:
 
 ```sh
-sudo apt install ./"Rankyfy Task_0.1.0_amd64.deb"       # Ubuntu, Debian
-sudo dnf install ./"Rankyfy Task-0.1.0-1.x86_64.rpm"     # Fedora, RHEL
-chmod +x "Rankyfy Task_0.1.0_amd64.AppImage" && ./"Rankyfy Task_0.1.0_amd64.AppImage"
+sudo apt install ./"Rankyfy Task_0.1.1_amd64.deb"       # Ubuntu, Debian
+sudo dnf install ./"Rankyfy Task-0.1.1-1.x86_64.rpm"     # Fedora, RHEL
+chmod +x "Rankyfy Task_0.1.1_amd64.AppImage" && ./"Rankyfy Task_0.1.1_amd64.AppImage"
 ```
 
 The installers are not code-signed yet. Windows SmartScreen shows "Windows protected your PC": choose More info, then Run anyway. macOS says the app "cannot be opened": right-click it in Applications and choose Open, or run `xattr -dr com.apple.quarantine "/Applications/Rankyfy Task.app"`. Signing needs a Windows code-signing certificate and an Apple Developer ID.
 
-To ship a new version, raise `version` in `src-tauri/tauri.conf.json` and `package.json` first.
+To ship a new version, raise `version` in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `package.json` first.
 
 ## Icons
 

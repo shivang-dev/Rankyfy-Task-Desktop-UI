@@ -62,6 +62,15 @@ jobs:
       - name: Build
         run: npx tauri build ${{ matrix.args }}
 
+      - name: Install, open and uninstall the app
+        if: matrix.name == 'windows'
+        shell: pwsh
+        run: .github/scripts/test-windows.ps1
+
+      - name: Open the app
+        if: matrix.name == 'macos'
+        run: .github/scripts/test-macos.sh
+
       - uses: actions/upload-artifact@v4
         with:
           name: rankyfy-task-${{ matrix.name }}
