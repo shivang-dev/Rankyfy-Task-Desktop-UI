@@ -40,6 +40,12 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "windows": {
+      "nsis": {
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico"
+      }
+    },
     "category": "Productivity",
     "shortDescription": "Rankyfy team chat",
     "longDescription": "Chat with your Rankyfy projects and team from your desktop."
