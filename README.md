@@ -10,7 +10,8 @@ People sign in with their Rankyfy email and password. They then get the same cha
 - a note only the sender sees when they mention someone outside the chat, with a button to add them to the project for those who may
 - a task picker with filters, grouped by project; in a direct message it can add the other person to a task or project first
 - chat history by day, in each person's own time zone
-- edit (with history), unsend, remove for everyone (owner or lead), and delete for me
+- the same permissions in chat as the web app, kept in `src/lib/permissions.ts`; the server checks each again
+- edit (with history), unsend, remove for everyone (the owner, or the project's lead), and delete for me
 - AI summaries for the owner, team leads, managers, and roles granted Chat Summaries
 - unread counts in the list, the window title and the dock or taskbar badge
 - a bell with task alerts: new, due, overdue and waiting tasks, and "Needs your attention" when no manager opened one in time. They arrive live over gRPC
@@ -51,14 +52,14 @@ Build each OS on that OS (or in CI): `.msi`/`.exe` on Windows, `.dmg`/`.app` on 
 
 The Linux files land in `src-tauri/target/release/bundle/{deb,rpm,appimage}/`.
 
-`.github/workflows/installers.yml` builds all of them on GitHub's Windows, macOS and Linux machines. Run it from the Actions tab with "Run workflow", or push a tag like `v0.1.4`. The run installs and opens the app on Windows, and opens it on macOS, before it offers the files. Each OS's installers appear on the run page as an artifact to download.
+`.github/workflows/installers.yml` builds all of them on GitHub's Windows, macOS and Linux machines. Run it from the Actions tab with "Run workflow", or push a tag like `v0.1.5`. The run installs and opens the app on Windows, and opens it on macOS, before it offers the files. Each OS's installers appear on the run page as an artifact to download.
 
 Install on Linux:
 
 ```sh
-sudo apt install ./"Rankyfy Task_0.1.4_amd64.deb"       # Ubuntu, Debian
-sudo dnf install ./"Rankyfy Task-0.1.4-1.x86_64.rpm"     # Fedora, RHEL
-chmod +x "Rankyfy Task_0.1.4_amd64.AppImage" && ./"Rankyfy Task_0.1.4_amd64.AppImage"
+sudo apt install ./"Rankyfy Task_0.1.5_amd64.deb"       # Ubuntu, Debian
+sudo dnf install ./"Rankyfy Task-0.1.5-1.x86_64.rpm"     # Fedora, RHEL
+chmod +x "Rankyfy Task_0.1.5_amd64.AppImage" && ./"Rankyfy Task_0.1.5_amd64.AppImage"
 ```
 
 The installers are not code-signed yet. Windows SmartScreen shows "Windows protected your PC": choose More info, then Run anyway. macOS says the app "cannot be opened": right-click it in Applications and choose Open, or run `xattr -dr com.apple.quarantine "/Applications/Rankyfy Task.app"`. Signing needs a Windows code-signing certificate and an Apple Developer ID.

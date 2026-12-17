@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 
 import { request } from "./api";
 import type { ChatPerson } from "./chat";
+import { mayAddToTask, mayAssign, mayChat, mayOpenProject, mayRemoveOthers, type Access, type Kind } from "./permissions";
 import type { Task } from "./tasks";
 import type { Channel } from "./use-chat";
 
@@ -11,23 +12,6 @@ import type { Channel } from "./use-chat";
  * itself, as a role may see one and not another.
  */
 
-interface Flags {
-  is_view?: boolean;
-  is_leader?: boolean;
-}
-
-interface Permission {
-  isRoot: boolean;
-  permissions?: Record<string, Flags | undefined>;
-  /** Null for the owner, who sees everything. */
-  assignedResources?: {
-    project_ids?: string[];
-    task_ids?: string[];
-    project_scopes?: Record<string, Flags>;
-    task_scopes?: Record<string, Flags>;
-  } | null;
-}
-
 interface Member {
   id: string;
   name: string | null;
@@ -35,9 +19,14 @@ interface Member {
   status?: string;
 }
 
-export type AddScope = "task" | "project";
+export type AddScope = Kind;
 
 interface Workspace {
+  /** The workspace owner (Root User). */
+  isRoot: boolean;
+  mayChat: boolean;
+  /** Whether this person may remove other people's messages in the chat of this project, null for a direct message. */
+  canRemoveOthers: (projectId: string | null) => boolean;
   /** Everyone this person may name: the chats' members, and the team when their role shows it. */
   roster: ChatPerson[];
   emailOf: (userId: string) => string | undefined;
@@ -63,6 +52,7 @@ export function useWorkspace(): Workspace {
 }
 
 const REFRESH_MS = 10 * 60_000;
+const RETRY_MS = 30_000;
 
 export function useWorkspaceData({ me, channels, people, onChanged }: {
   me: string;
@@ -71,15 +61,18 @@ export function useWorkspaceData({ me, channels, people, onChanged }: {
   /** Someone was added somewhere: the conversations have new members. */
   onChanged: () => void;
 }): Workspace {
-  const [access, setAccess] = useState<Permission | null>(null);
+  const [access, setAccess] = useState<Access | null>(null);
   const [team, setTeam] = useState<Member[]>([]);
   const [given, setGiven] = useState<Map<string, Set<string>>>(new Map());
+  /** The projects this person can open, and who made each. */
+  const [makers, setMakers] = useState<Map<string, string | null>>(new Map());
   const changed = useRef(onChanged);
   changed.current = onChanged;
 
   const load = useCallback(async () => {
     await Promise.allSettled([
-      request<Permission>("GET", "/agency/permission").then(setAccess),
+      request<Access>("GET", "/agency/permission").then(setAccess),
+      request<Array<{ id: string; user_id: string | null }>>("GET", "/project/name/get").then((list) => setMakers(new Map(Array.isArray(list) ? list.map((p) => [p.id, p.user_id]) : []))),
       request<Member[]>("GET", "/agency/team-members").then((list) => setTeam(Array.isArray(list) ? list : [])),
       request<{ task_assignments?: Array<{ task_id: string | null; user_id: string | null }> }>("GET", "/agency/assignment-summary").then((all) => {
         const byTask = new Map<string, Set<string>>();
@@ -98,6 +91,13 @@ export function useWorkspaceData({ me, channels, people, onChanged }: {
     const t = window.setInterval(() => void load(), REFRESH_MS);
     return () => window.clearInterval(t);
   }, [load]);
+  // Without the rights nothing can be offered, so a failed look is not left for the next refresh.
+  const known = !!access;
+  useEffect(() => {
+    if (known) return;
+    const t = window.setInterval(() => void request<Access>("GET", "/agency/permission").then(setAccess, () => {}), RETRY_MS);
+    return () => window.clearInterval(t);
+  }, [known]);
 
   return useMemo<Workspace>(() => {
     const projects = new Map(channels.filter((c) => c.projectId).map((c) => [c.projectId!, c]));
@@ -107,11 +107,6 @@ export function useWorkspaceData({ me, channels, people, onChanged }: {
 
     const onProject = (projectId: string | null, userId: string) => !!projectId && !!projects.get(projectId)?.members.some((p) => p.id === userId);
     const isAssigned = (task: Task, userId: string) => !!given.get(task.id)?.has(userId) || !!task.tagged_users?.some((p) => p.id === userId);
-    const inScope = (kind: AddScope, id: string) => {
-      const mine = access?.assignedResources;
-      return !!mine && (!!mine[`${kind}_scopes`]?.[id] || !!mine[`${kind}_ids`]?.includes(id));
-    };
-    const mayAssign = (kind: AddScope, id: string) => !!access && (access.isRoot || (!!access.permissions?.[kind]?.is_leader && inScope(kind, id)));
 
     const join = (projectId: string, userIds: string[]) =>
       request("POST", "/agency/assign-project", {
@@ -124,15 +119,18 @@ export function useWorkspaceData({ me, channels, people, onChanged }: {
     };
 
     return {
+      isRoot: !!access?.isRoot,
+      mayChat: mayChat(access),
+      canRemoveOthers: (id) => mayRemoveOthers(access, id, !!id && makers.get(id) === me),
       roster,
       emailOf: (id) => emails.get(id),
       projectName: (id) => (id ? projects.get(id)?.name : undefined),
       isAssigned,
       isOnTask: (task, userId) => isAssigned(task, userId) || task.created_by === userId || onProject(task.project_id, userId),
-      canOpenProject: (id) => !access || access.isRoot || (!!access.permissions?.project?.is_view && inScope("project", id)),
-      canAddToProject: (id) => !!id && mayAssign("project", id),
+      canOpenProject: (id) => makers.has(id) || mayOpenProject(access, id),
+      canAddToProject: (id) => !!id && mayAssign(access, "project", id),
       canAdd: (task, scope) =>
-        scope === "project" ? !!task.project_id && mayAssign("project", task.project_id) : mayAssign("task", task.id) && (!!access?.isRoot || task.created_by === me),
+        scope === "project" ? !!task.project_id && mayAssign(access, "project", task.project_id) : mayAddToTask(access, task, me),
       addToProject: async (projectId, userIds) => {
         await join(projectId, userIds);
         done();
@@ -140,11 +138,11 @@ export function useWorkspaceData({ me, channels, people, onChanged }: {
       addToTask: async (task, userId) => {
         await request("POST", "/agency/assign-task", { task_id: task.id, user_id: userId });
         // Being given a task already lets them into its chat; the project itself only opens once they are on it.
-        if (task.project_id && !onProject(task.project_id, userId) && mayAssign("project", task.project_id)) await join(task.project_id, [userId]).catch(() => {});
+        if (task.project_id && !onProject(task.project_id, userId) && mayAssign(access, "project", task.project_id)) await join(task.project_id, [userId]).catch(() => {});
         done();
       },
     };
-  }, [access, team, given, channels, people, me, load]);
+  }, [access, makers, team, given, channels, people, me, load]);
 }
 
 export function WorkspaceProvider({ value, children }: { value: Workspace; children: ReactNode }) {

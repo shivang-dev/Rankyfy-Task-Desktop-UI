@@ -16,6 +16,7 @@ import { useChat, type Channel } from "../lib/use-chat";
 import { WorkspaceProvider, useWorkspaceData } from "../lib/workspace";
 import { Composer } from "./Composer";
 import { MessageList, WEB_APP, type MessageActions } from "./MessageList";
+import { NoChat } from "./NoChat";
 import { BellButton, NotificationsDialog } from "./Notifications";
 import { OutsiderNote, type Outsiders } from "./OutsiderNote";
 import { DetailsPane, EditsPane, SummaryPane, ThreadPane, pane } from "./Panes";
@@ -55,7 +56,6 @@ export function ChatScreen({ me }: { me: Me }) {
   const confirm = useConfirm();
   const myName = me.full_name || me.email;
   const chat = useChat({ id: me.id, name: myName });
-  const isOwner = !me.owner_id || me.owner_id === me.id;
   const narrow = useNarrower(768);
   const wide = !useNarrower(1280);
   const [showSettings, setShowSettings] = useState(false);
@@ -109,6 +109,7 @@ export function ChatScreen({ me }: { me: Me }) {
   /* ── the bell: task alerts and everything else that is not a chat message ── */
   const [showBell, setShowBell] = useState(false);
   const bell = useNotifications((fresh) => {
+    if (!space.mayChat) return;
     const urgent = fresh.some(isUrgent);
     if (settings.sound) playSound(urgent ? "urgent" : "alert");
     if (settings.shake) shake(urgent);
@@ -157,7 +158,7 @@ export function ChatScreen({ me }: { me: Me }) {
   };
 
   /* ── unread in the window title and on the app icon ── */
-  const allUnread = chat.totalUnread + bell.unread;
+  const allUnread = space.mayChat ? chat.totalUnread + bell.unread : 0;
   useEffect(() => showUnread(allUnread), [allUnread]);
   useEffect(() => () => showUnread(0), []);
 
@@ -167,7 +168,7 @@ export function ChatScreen({ me }: { me: Me }) {
     if (chat.status !== "ready") return;
     const before = seen.current;
     seen.current = seenNow(chat.channels);
-    if (!before) return;
+    if (!before || !space.mayChat) return;
     // The open conversation is in front of them already.
     const unseen = chat.isLooking ? chat.channels.filter((c) => c.key !== openKey) : chat.channels;
     const alerts = newAlerts(before, unseen, me.id);
@@ -177,7 +178,7 @@ export function ChatScreen({ me }: { me: Me }) {
     if (settings.shake) shake();
     if (settings.notify) showAlerts(alerts);
     if (settings.flashOnMessage) flashWindow();
-  }, [chat.status, chat.channels, chat.isLooking, me.id, openKey, settings.notify, settings.sound, settings.shake, settings.flashOnMessage]);
+  }, [chat.status, chat.channels, chat.isLooking, space.mayChat, me.id, openKey, settings.notify, settings.sound, settings.shake, settings.flashOnMessage]);
 
   /* ── closing the window keeps the app in the tray, while signed in ── */
   useEffect(() => {
@@ -259,7 +260,6 @@ export function ChatScreen({ me }: { me: Me }) {
   }, [open, tasks, space]);
   /** What can be linked: in a direct message, any task, as the other person can be added to it. */
   const linkable = useMemo(() => (open?.kind === "direct" ? tasks.filter(isWork) : channelTasks), [open?.kind, tasks, channelTasks]);
-  const myRole = open?.members.find((p) => p.id === me.id)?.role;
   const actions: MessageActions = {
     onEdit: (m, body) => chat.edit(m, body),
     onUnsend: (m) => chat.unsend(m),
@@ -268,7 +268,7 @@ export function ChatScreen({ me }: { me: Me }) {
       setSide((now) => ((now?.kind === "thread" && now.root.id === m.id) || (now?.kind === "edits" && now.message.id === m.id) ? null : now));
     },
     onShowEdits: (m) => setSide({ kind: "edits", message: m }),
-    canRemoveOthers: isOwner || (open?.kind === "project" && (myRole === "team_lead" || myRole === "manager")),
+    canRemoveOthers: space.canRemoveOthers(open?.projectId ?? null),
   };
 
   /* ── people named in a message who are not in that chat ── */
@@ -313,6 +313,8 @@ export function ChatScreen({ me }: { me: Me }) {
   const openTask = (task: Task) => setSide((now) => ({ kind: "task", task, from: now?.kind === "task" ? now.from : now }));
   const [linkTask, setLinkTask] = useState<{ task: Task; key: string } | null>(null);
   const toggleSide = (kind: "details" | "summary") => setSide((now) => (now?.kind === kind ? null : { kind }));
+
+  if (!space.mayChat) return <NoChat onSignOut={() => void signOut()} />;
 
   return (
     <WorkspaceProvider value={space}>
@@ -604,7 +606,7 @@ export function ChatScreen({ me }: { me: Me }) {
       )}
 
       {showBell && <NotificationsDialog bell={bell} onOpen={(n) => void openNotice(n)} onClose={() => setShowBell(false)} />}
-      {showSettings && <SettingsDialog isOwner={isOwner} onClose={() => setShowSettings(false)} />}
+      {showSettings && <SettingsDialog isOwner={space.isRoot} onClose={() => setShowSettings(false)} />}
     </div>
     </WorkspaceProvider>
   );
