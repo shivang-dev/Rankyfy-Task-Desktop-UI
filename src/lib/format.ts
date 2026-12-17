@@ -1,6 +1,11 @@
-export const TIME = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
-const DAY = new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long" });
-export const SHORT = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
+/** Formats dates, and leaves out one that cannot be read: Intl would stop the app over it. */
+function formatter(options: Intl.DateTimeFormatOptions) {
+  const intl = new Intl.DateTimeFormat(undefined, options);
+  return { format: (d: Date) => (Number.isNaN(d.getTime()) ? "" : intl.format(d)) };
+}
+export const TIME = formatter({ hour: "numeric", minute: "2-digit" });
+const DAY = formatter({ weekday: "long", day: "numeric", month: "long" });
+export const SHORT = formatter({ day: "numeric", month: "short" });
 
 /** A local YYYY-MM-DD. */
 export function localDay(d: Date): string {

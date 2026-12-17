@@ -21,17 +21,22 @@ import {
   Strikethrough,
   TextQuote,
   Underline,
+  Users,
   Video,
   X,
 } from "lucide-react";
 
 import { EMOJI, recentEmoji, rememberEmoji } from "../lib/emoji";
 import { MAX_FILES, MAX_FILE_BYTES, clipLength, fileSize, kindOf, uploadFile, type Attachment } from "../lib/files";
-import { SHORT, cn } from "../lib/format";
+import { cn } from "../lib/format";
 import { MOD, isMac, useSettings } from "../lib/settings";
-import { isDone, type Task } from "../lib/tasks";
+import type { Task } from "../lib/tasks";
 import type { ChatPerson } from "../lib/chat";
-import { Avatar, IconButton, Kbd, Modal, useToast } from "./ui";
+import { clearDraft, getDraft, setDraft } from "../lib/drafts";
+import { callsEveryone, mentioned, typedMention } from "../lib/mentions";
+import { useWorkspace } from "../lib/workspace";
+import { TaskPicker } from "./TaskPicker";
+import { Avatar, IconButton, Kbd, useToast } from "./ui";
 
 export interface SendInput {
   body: string;
@@ -51,8 +56,6 @@ interface Pending {
   attachment?: Attachment;
 }
 
-/** The @word being typed at the end of the text, if any. */
-const typedMention = (text: string) => /(^|\s)@([\w.-]*)$/.exec(text)?.[2] ?? null;
 /** A /command being typed as the whole message, if any. */
 const typedCommand = (text: string) => /^\/(\w*)$/.exec(text)?.[1] ?? null;
 
@@ -61,9 +64,10 @@ const MAX_CLIP_SECONDS = 5 * 60;
 const FORMAT_KEY = "rankyfy:desktop:format-bar";
 const stamp = () => new Date().toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).replace(/[/:]/g, ".");
 
+type Option = { kind: "everyone" } | { kind: "person"; person: ChatPerson; inChat: boolean };
 type Command = { name: string; hint: string; run: () => void };
 
-export function Composer({ conversationId, members, me, tasks, placeholder, onSend, onSummary, compact, disabled, linkTask }: {
+export function Composer({ conversationId, members, me, tasks, placeholder, onSend, onSummary, onOutsiders, compact, disabled, linkTask, draftKey, project, person }: {
   /** Where files go. Without it, files cannot be attached. */
   conversationId?: string | null;
   /** Who can be mentioned: the people in this conversation. */
@@ -75,19 +79,58 @@ export function Composer({ conversationId, members, me, tasks, placeholder, onSe
   onSend: (input: SendInput) => Promise<unknown>;
   /** Opens the conversation's summary, for /summary. */
   onSummary?: () => void;
+  /** Called once a message that names people outside this chat is sent: they do not see it. */
+  onOutsiders?: (people: ChatPerson[]) => void;
   compact?: boolean;
   disabled?: boolean;
+  /** Where the unsent text is kept. */
+  draftKey: string;
+  /** A project's chat, where @everyone calls all its people. */
+  project?: boolean;
+  /** The other person of a direct message. */
+  person?: ChatPerson | null;
   /** A task chosen elsewhere to attach to the next message. Pass a new object to attach it again. */
   linkTask?: { task: Task } | null;
 }) {
   const toast = useToast();
   const { settings } = useSettings();
   const modSend = settings.sendWith === "mod-enter";
-  const [text, setText] = useState("");
-  const [task, setTask] = useState<Task | null>(null);
+  const { roster } = useWorkspace();
+  const [draft] = useState(() => getDraft(me, draftKey));
+  const [text, setText] = useState(draft?.text ?? "");
+  const [task, setTaskNow] = useState<Task | null>(() => tasks.find((t) => t.id === draft?.taskId) ?? null);
+  /** The draft's task, while the task list is still on its way. */
+  const awaited = useRef(task ? null : (draft?.taskId ?? null));
+  const setTask = useCallback((next: Task | null | ((now: Task | null) => Task | null)) => {
+    awaited.current = null;
+    setTaskNow(next);
+  }, []);
+  useEffect(() => {
+    const found = awaited.current && tasks.find((t) => t.id === awaited.current);
+    if (found) setTask(found);
+  }, [tasks, setTask]);
+
+  /* ── the draft: kept a moment after typing stops, and at once on leaving ── */
+  const latest = useRef({ text, taskId: null as string | null });
+  latest.current = { text, taskId: task?.id ?? awaited.current };
+  useEffect(() => {
+    const t = window.setTimeout(() => setDraft(me, draftKey, latest.current), 300);
+    return () => window.clearTimeout(t);
+  }, [text, task, me, draftKey]);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    const keep = () => setDraft(me, draftKey, latest.current);
+    window.addEventListener("pagehide", keep);
+    return () => {
+      mounted.current = false;
+      window.removeEventListener("pagehide", keep);
+      keep();
+    };
+  }, [me, draftKey]);
   const [files, setFiles] = useState<Pending[]>([]);
   const [picking, setPicking] = useState(false);
-  const [popup, setPopup] = useState<"mention" | "emoji" | null>(null);
+  const [popup, setPopup] = useState<"emoji" | null>(null);
   const [recording, setRecording] = useState<"audio" | "video" | null>(null);
   const [dragging, setDragging] = useState(false);
   const [showFormat, setShowFormat] = useState(() => {
@@ -105,7 +148,7 @@ export function Composer({ conversationId, members, me, tasks, placeholder, onSe
     if (!linkTask) return;
     setTask(linkTask.task);
     ref.current?.focus();
-  }, [linkTask]);
+  }, [linkTask, setTask]);
 
   const toggleFormat = () =>
     setShowFormat((v) => {
@@ -215,11 +258,22 @@ export function Composer({ conversationId, members, me, tasks, placeholder, onSe
 
   /* ── mentions and /commands ── */
   const others = useMemo(() => members.filter((p) => p.id !== me).sort((a, b) => a.name.localeCompare(b.name)), [members, me]);
-  const typed = typedMention(text);
-  const suggestions = useMemo(() => {
-    const term = (typed ?? "").toLowerCase();
-    return others.filter((p) => p.name.toLowerCase().includes(term)).slice(0, 8);
-  }, [others, typed]);
+  const inChat = useMemo(() => new Set(members.map((p) => p.id)), [members]);
+  const outsiders = useMemo(() => roster.filter((p) => p.id !== me && p.name && !inChat.has(p.id)).sort((a, b) => a.name.localeCompare(b.name)), [roster, inChat, me]);
+  /** Those picked from the list, to tell apart people with the same name. */
+  const chosen = useRef(new Set<string>());
+  const [naming, setNaming] = useState<{ start: number; query: string } | null>(null);
+  const track = (el: HTMLTextAreaElement) => setNaming(el.selectionStart === el.selectionEnd ? typedMention(el.value, el.selectionStart) : null);
+  const suggestions = useMemo<Option[]>(() => {
+    if (!naming) return [];
+    const term = naming.query.toLowerCase();
+    const hit = (p: ChatPerson) => p.name.toLowerCase().includes(term);
+    return [
+      ...(project && "everyone".startsWith(term) ? [{ kind: "everyone" as const }] : []),
+      ...others.filter(hit).slice(0, 12).map((p) => ({ kind: "person" as const, person: p, inChat: true })),
+      ...outsiders.filter(hit).slice(0, 8).map((p) => ({ kind: "person" as const, person: p, inChat: false })),
+    ];
+  }, [others, outsiders, naming, project]);
 
   const commands: Command[] = [
     { name: "task", hint: "Link a task to this message", run: () => setPicking(true) },
@@ -238,9 +292,13 @@ export function Composer({ conversationId, members, me, tasks, placeholder, onSe
   const typedCmd = typedCommand(text);
   const commandHits = typedCmd === null ? [] : commands.filter((c) => c.name.startsWith(typedCmd.toLowerCase()));
   const showCommands = commandHits.length > 0;
-  const showMentions = !showCommands && (popup === "mention" || typed !== null) && suggestions.length > 0;
+  const showMentions = !showCommands && !!naming && suggestions.length > 0;
   const menuSize = showCommands ? commandHits.length : showMentions ? suggestions.length : 0;
-  useEffect(() => setPick(0), [typed, typedCmd]);
+  useEffect(() => setPick(0), [naming?.query, typedCmd]);
+  const menu = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    menu.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
+  }, [pick]);
 
   function runCommand(c: Command) {
     setText("");
@@ -249,13 +307,24 @@ export function Composer({ conversationId, members, me, tasks, placeholder, onSe
     c.run();
   }
 
-  function mention(p: ChatPerson) {
-    setText((t) => {
-      const base = typedMention(t) !== null ? t.replace(/@[\w.-]*$/, "") : `${t}${t && !t.endsWith(" ") ? " " : ""}`;
-      return `${base}@${p.name} `;
-    });
+  function mention(o: Option) {
+    const el = ref.current;
+    if (!el || !naming) return;
+    if (o.kind === "person") chosen.current.add(o.person.id);
+    const insert = `@${o.kind === "everyone" ? "everyone" : o.person.name} `;
+    replace(naming.start, el.selectionStart, insert, naming.start + insert.length);
+    setNaming(null);
+  }
+
+  /** The @ button: starts a mention at the cursor, as typing it would. */
+  function startMention() {
+    const el = ref.current;
+    if (!el) return;
+    const at = el.selectionStart;
+    const insert = at > 0 && !/\s/.test(el.value[at - 1]) ? " @" : "@";
+    insertAtCursor(insert);
     setPopup(null);
-    ref.current?.focus();
+    setNaming({ start: at + insert.length - 1, query: "" });
   }
 
   /* ── files ── */
@@ -328,22 +397,32 @@ export function Composer({ conversationId, members, me, tasks, placeholder, onSe
       return;
     }
     const body = text.trim();
-    const mentions = others.filter((p) => p.name && body.includes(`@${p.name}`)).map((p) => p.id);
+    const named = mentioned(body, [...others, ...outsiders], chosen.current, inChat);
+    const everyone = project && callsEveryone(body) ? others.map((p) => p.id) : [];
+    const mentions = [...new Set([...named.filter((p) => inChat.has(p.id)).map((p) => p.id), ...everyone])];
+    const missed = named.filter((p) => !inChat.has(p.id));
     // The box clears at once and the message shows as sending; it comes back if it fails.
     const keptTask = task;
     const keptFiles = files;
     setText("");
     setTask(null);
     setFiles([]);
+    setNaming(null);
+    latest.current = { text: "", taskId: null };
+    clearDraft(me, draftKey);
     try {
       await onSend({ body, taskId: keptTask?.id ?? null, mentions, attachments: ready });
+      chosen.current.clear();
+      if (missed.length > 0) onOutsiders?.(missed);
     } catch (err) {
+      // They went to another chat meanwhile: the text waits here as a draft.
+      if (!mounted.current && !getDraft(me, draftKey)) setDraft(me, draftKey, { text: body, taskId: keptTask?.id ?? null });
       setText((now) => now || body);
       setTask((now) => now ?? keptTask);
       setFiles((now) => (now.length ? now : keptFiles));
       toast(err instanceof Error && err.message ? `Not sent: ${err.message}` : "The message could not be sent");
     } finally {
-      ref.current?.focus();
+      if (mounted.current) ref.current?.focus();
     }
   }
 
@@ -414,7 +493,7 @@ export function Composer({ conversationId, members, me, tasks, placeholder, onSe
         )}
 
         {menuSize > 0 && (
-          <div className="animate-enter absolute bottom-full left-2 z-20 mb-2 max-h-72 w-72 overflow-y-auto rounded-xl border border-line bg-surface p-1 shadow-[0_8px_24px_rgba(0,0,0,0.14)]" role="listbox">
+          <div ref={menu} className="animate-enter absolute bottom-full left-2 z-20 mb-2 max-h-72 w-80 max-w-[calc(100%-16px)] overflow-y-auto rounded-xl border border-line bg-surface p-1 shadow-[0_8px_24px_rgba(0,0,0,0.14)]" role="listbox">
             {showCommands
               ? commandHits.map((c, i) => (
                   <button
@@ -430,18 +509,31 @@ export function Composer({ conversationId, members, me, tasks, placeholder, onSe
                     <span className="min-w-0 flex-1 truncate text-[13px] text-ink-500">{c.hint}</span>
                   </button>
                 ))
-              : suggestions.map((p, i) => (
+              : suggestions.map((o, i) => (
                   <button
-                    key={p.id}
+                    key={o.kind === "everyone" ? "everyone" : o.person.id}
                     type="button"
                     role="option"
                     aria-selected={i === pick}
                     onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => mention(p)}
+                    onClick={() => mention(o)}
                     className={cn("flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13.5px]", i === pick ? "bg-ink-100" : "hover:bg-ink-50")}
                   >
-                    <Avatar name={p.name} seed={p.id} size="sm" />
-                    <span className="truncate">{p.name}</span>
+                    {o.kind === "everyone" ? (
+                      <>
+                        <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-ink-100 text-ink-700">
+                          <Users className="size-3.5" strokeWidth={1.75} />
+                        </span>
+                        <span>everyone</span>
+                        <span className="ml-auto truncate text-[12.5px] text-ink-500">All {others.length} here</span>
+                      </>
+                    ) : (
+                      <>
+                        <Avatar name={o.person.name} seed={o.person.id} size="sm" />
+                        <span className="truncate">{o.person.name}</span>
+                        {!o.inChat && <span className="ml-auto shrink-0 text-[12.5px] text-ink-500">Not in this chat</span>}
+                      </>
+                    )}
                   </button>
                 ))}
           </div>
@@ -512,8 +604,13 @@ export function Composer({ conversationId, members, me, tasks, placeholder, onSe
             rows={1}
             value={text}
             disabled={disabled}
-            onChange={(e) => setText(e.target.value)}
-            onBlur={() => setPopup((p) => (p === "mention" ? null : p))}
+            onChange={(e) => {
+              setText(e.target.value);
+              track(e.target);
+            }}
+            onClick={(e) => track(e.currentTarget)}
+            onKeyUp={(e) => ["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key) && track(e.currentTarget)}
+            onBlur={() => setNaming(null)}
             onPaste={(e) => {
               const pasted = [...e.clipboardData.files];
               if (pasted.length === 0) return;
@@ -535,9 +632,8 @@ export function Composer({ conversationId, members, me, tasks, placeholder, onSe
                 }
                 if (e.key === "Escape") {
                   e.stopPropagation();
-                  setPopup(null);
                   if (showCommands) setText("");
-                  else if (typed !== null) setText((t) => t.replace(/@[\w.-]*$/, ""));
+                  setNaming(null);
                   return;
                 }
               }
@@ -603,11 +699,8 @@ export function Composer({ conversationId, members, me, tasks, placeholder, onSe
           <IconButton
             label="Mention someone"
             disabled={busy}
-            active={popup === "mention"}
-            onClick={() => {
-              setPopup((p) => (p === "mention" ? null : "mention"));
-              ref.current?.focus();
-            }}
+            active={showMentions}
+            onClick={startMention}
           >
             <AtSign className="size-4" strokeWidth={1.75} />
           </IconButton>
@@ -655,6 +748,8 @@ export function Composer({ conversationId, members, me, tasks, placeholder, onSe
       {picking && (
         <TaskPicker
           tasks={tasks}
+          me={me}
+          person={person}
           onClose={() => {
             setPicking(false);
             ref.current?.focus();
@@ -940,50 +1035,5 @@ function Recorder({ kind, onDone, onCancel, onError }: {
         </span>
       </div>
     </div>
-  );
-}
-
-function TaskPicker({ tasks, onPick, onClose }: { tasks: Task[]; onPick: (t: Task) => void; onClose: () => void }) {
-  const [query, setQuery] = useState("");
-  const [showDone, setShowDone] = useState(false);
-  const list = useMemo(() => {
-    const term = query.trim().toLowerCase();
-    return tasks
-      .filter((t) => (showDone || !isDone(t)) && (!term || t.name.toLowerCase().includes(term)))
-      .sort((a, b) => (a.due_date ?? "9999").localeCompare(b.due_date ?? "9999"))
-      .slice(0, 100);
-  }, [tasks, query, showDone]);
-
-  return (
-    <Modal label="Link a task" onClose={onClose} top className="flex max-h-[70vh] max-w-lg flex-col">
-        <div className="flex items-center gap-2 border-b border-line p-3">
-          <Search className="ml-1 size-4 text-ink-500" strokeWidth={1.75} />
-          <input
-            autoFocus
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && list[0] && onPick(list[0])}
-            placeholder="Find a task"
-            className="h-9 min-w-0 flex-1 bg-transparent text-[14.5px] text-ink-900 placeholder:text-ink-300 focus:outline-none"
-          />
-          <label className="flex items-center gap-1.5 text-[12.5px] text-ink-500">
-            <input type="checkbox" checked={showDone} onChange={(e) => setShowDone(e.target.checked)} className="accent-brand-600" />
-            Done too
-          </label>
-        </div>
-        <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
-          {list.length === 0 ? (
-            <p className="p-4 text-center text-[13.5px] text-ink-500">No task matches.</p>
-          ) : (
-            list.map((t) => (
-              <button key={t.id} type="button" onClick={() => onPick(t)} className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-ink-50">
-                <ListChecks className="size-4 shrink-0 text-ink-300" strokeWidth={1.75} />
-                <span className="min-w-0 flex-1 truncate text-[13.5px] text-ink-900">{t.name}</span>
-                <span className="shrink-0 font-mono text-[12px] tabular-nums text-ink-500">{isDone(t) ? "Done" : t.due_date ? `Due ${SHORT.format(new Date(t.due_date))}` : (t.task_status ?? "")}</span>
-              </button>
-            ))
-          )}
-        </div>
-    </Modal>
   );
 }

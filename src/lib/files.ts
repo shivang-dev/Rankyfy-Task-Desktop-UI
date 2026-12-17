@@ -16,6 +16,29 @@ export interface Attachment {
 export const MAX_FILES = 10;
 export const MAX_FILE_BYTES = 100 * 1024 * 1024;
 
+const TYPES: Record<string, string> = {
+  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp",
+  mp4: "video/mp4", webm: "video/webm", mov: "video/quicktime", mp3: "audio/mpeg", m4a: "audio/mp4", ogg: "audio/ogg", wav: "audio/wav",
+};
+
+/** A file as the app expects it, whatever names the server used: it may say `file_name` and `file_type`. */
+export function cleanAttachment(value: unknown): Attachment {
+  const raw = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  const text = (...keys: string[]) => (keys.map((k) => raw[k]).find((v) => typeof v === "string" && v) as string | undefined) ?? "";
+  const name = text("name", "file_name", "filename", "original_name") || "File";
+  const ext = /\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase() ?? "";
+  return {
+    key: text("key", "file_key", "id", "path") || name,
+    name,
+    type: text("type", "file_type", "content_type", "mime_type", "mimetype") || TYPES[ext] || "application/octet-stream",
+    size: Number(raw.size ?? raw.file_size ?? raw.bytes) || 0,
+    duration: Number(raw.duration) || null,
+    url: text("url", "file_url", "download_url") || null,
+  };
+}
+
+export const cleanAttachments = (value: unknown): Attachment[] => (Array.isArray(value) ? value.map(cleanAttachment) : []);
+
 interface UploadLink {
   upload_url: string;
   url: string | null;
@@ -63,5 +86,7 @@ export async function uploadFile(conversationId: string, file: File, duration?: 
     status = res.status;
   }
   if (status < 200 || status >= 300) throw new Error(`${file.name} could not be uploaded`);
-  return { ...link.attachment, url: link.url ?? URL.createObjectURL(file), duration: duration ?? null };
+  // The server's word first, then what this computer knows of the file.
+  const stored = cleanAttachment({ name: file.name, type, size: file.size, ...(link.attachment as object) });
+  return { ...stored, url: link.url ?? URL.createObjectURL(file), duration: duration ?? null };
 }

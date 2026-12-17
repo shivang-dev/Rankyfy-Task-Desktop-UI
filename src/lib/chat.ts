@@ -1,5 +1,5 @@
 import { request } from "./api";
-import type { Attachment } from "./files";
+import { cleanAttachments, type Attachment } from "./files";
 
 /** Team chat: one conversation per project for its team, plus direct messages. */
 
@@ -83,7 +83,21 @@ export function myZone(): string {
   }
 }
 
-export const listConversations = () => request<Conversation[]>("GET", `${BASE}/conversations`);
+/** A message with nothing left out, so one odd message cannot stop the app. */
+const clean = (m: ChatMessage): ChatMessage => ({
+  ...m,
+  body: m.body ?? "",
+  author: { ...m.author, id: m.author?.id ?? "", name: m.author?.name || "Unknown user" },
+  mentions: m.mentions ?? [],
+  attachments: cleanAttachments(m.attachments),
+});
+const cleanConversation = (c: Conversation): Conversation => ({
+  ...c,
+  members: c.members?.map((p) => ({ ...p, name: p.name || "Unknown user" })),
+  last_message: c.last_message ? clean(c.last_message) : null,
+});
+
+export const listConversations = () => request<Conversation[]>("GET", `${BASE}/conversations`).then((list) => list.map(cleanConversation));
 
 export function listMessages(conversationId: string, opts: { parentId?: string; limit?: number; day?: string } = {}) {
   const q = new URLSearchParams();
@@ -93,7 +107,7 @@ export function listMessages(conversationId: string, opts: { parentId?: string; 
   }
   if (opts.parentId) q.set("parent_id", opts.parentId);
   q.set("limit", String(opts.limit ?? 50));
-  return request<ChatMessage[]>("GET", `${BASE}/conversations/${conversationId}/messages?${q}`);
+  return request<ChatMessage[]>("GET", `${BASE}/conversations/${conversationId}/messages?${q}`).then((list) => list.map(clean));
 }
 
 export const listDays = (conversationId: string) =>
@@ -105,17 +119,17 @@ export const summarize = (conversationId: string, day?: string | null) =>
   request<ChatSummary>("POST", `${BASE}/conversations/${conversationId}/summary`, day ? { day, tz: myZone() } : { tz: myZone() });
 
 export const sendMessage = (conversationId: string, input: { body: string; parent_id?: string | null; task_id?: string | null; mentions?: string[]; attachments?: Attachment[] }) =>
-  request<ChatMessage>("POST", `${BASE}/conversations/${conversationId}/messages`, input);
+  request<ChatMessage>("POST", `${BASE}/conversations/${conversationId}/messages`, input).then(clean);
 
-export const openDirect = (userId: string) => request<Conversation>("POST", `${BASE}/direct`, { user_id: userId });
+export const openDirect = (userId: string) => request<Conversation>("POST", `${BASE}/direct`, { user_id: userId }).then(cleanConversation);
 
 export const markRead = (conversationId: string, lastMessageId: string) =>
   request<{ ok: boolean }>("POST", `${BASE}/conversations/${conversationId}/read`, { last_message_id: lastMessageId });
 
-export const editMessage = (messageId: string, body: string) => request<ChatMessage>("PATCH", `${BASE}/messages/${messageId}`, { body });
+export const editMessage = (messageId: string, body: string) => request<ChatMessage>("PATCH", `${BASE}/messages/${messageId}`, { body }).then(clean);
 
 /** Unsends for everyone (the author), or removes it (a lead or the owner). */
-export const deleteMessage = (messageId: string) => request<ChatMessage>("DELETE", `${BASE}/messages/${messageId}`);
+export const deleteMessage = (messageId: string) => request<ChatMessage>("DELETE", `${BASE}/messages/${messageId}`).then(clean);
 
 /** Deletes a message for the caller only. */
 export const hideMessage = (messageId: string) => request<{ ok: boolean }>("POST", `${BASE}/messages/${messageId}/hide`, {});

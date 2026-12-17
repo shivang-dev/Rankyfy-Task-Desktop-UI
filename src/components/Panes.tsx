@@ -5,13 +5,15 @@ import { listEdits, listMessages, summarize, type ChatDay, type ChatEdit, type C
 import { SHORT, cn, dayDate, dayLabel, time } from "../lib/format";
 import { isDone, taskStatus, type Task } from "../lib/tasks";
 import type { Channel } from "../lib/use-chat";
+import { draftKey } from "../lib/drafts";
+import { useWorkspace } from "../lib/workspace";
 import { Composer, type SendInput } from "./Composer";
 import { MessageList, WEB_APP, type MessageActions } from "./MessageList";
 import { Avatar, PaneHeader, openExternal } from "./ui";
 
 export const pane = "animate-enter flex w-[340px] shrink-0 flex-col border-l border-line bg-surface max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-30 max-lg:shadow-[0_16px_48px_rgba(0,0,0,0.18)] max-sm:w-full max-sm:border-l-0";
 
-export function ThreadPane({ root, channel, local, me, people, taskById, tasks, actions, onClose, onSend, onOpenTask }: {
+export function ThreadPane({ root, channel, local, me, people, taskById, tasks, actions, onClose, onSend, onOpenTask, onOutsiders, footer, footerKey }: {
   root: ChatMessage;
   channel: Channel;
   /** Replies already held for this conversation (sent from here). */
@@ -24,6 +26,9 @@ export function ThreadPane({ root, channel, local, me, people, taskById, tasks, 
   onClose: () => void;
   onSend: (input: SendInput) => Promise<unknown>;
   onOpenTask: (task: Task) => void;
+  onOutsiders: (people: ChatPerson[]) => void;
+  footer?: React.ReactNode;
+  footerKey?: string;
 }) {
   const [replies, setReplies] = useState<ChatMessage[] | null>(null);
   useEffect(() => {
@@ -55,8 +60,22 @@ export function ThreadPane({ root, channel, local, me, people, taskById, tasks, 
         emptyText=""
         actions={actions}
         onOpenTask={onOpenTask}
+        footer={footer}
+        footerKey={footerKey}
       />
-      <Composer conversationId={channel.conversationId} members={channel.members} me={me} tasks={tasks} compact placeholder="Reply" onSend={onSend} />
+      <Composer
+        conversationId={channel.conversationId}
+        draftKey={draftKey(channel, root.id)}
+        project={channel.kind === "project"}
+        person={channel.person}
+        members={channel.members}
+        me={me}
+        tasks={tasks}
+        compact
+        placeholder="Reply"
+        onSend={onSend}
+        onOutsiders={onOutsiders}
+      />
     </aside>
   );
 }
@@ -197,6 +216,7 @@ export function DetailsPane({ channel, tasks, me, onMessage, days, day, onPickDa
   onOpenTask: (task: Task) => void;
 }) {
   const [allTasks, setAllTasks] = useState(false);
+  const { emailOf, canOpenProject } = useWorkspace();
   const rank: Record<string, number> = { owner: 0, manager: 1, team_lead: 2 };
   const members = [...channel.members].sort((a, b) => (rank[a.role ?? ""] ?? 3) - (rank[b.role ?? ""] ?? 3) || a.name.localeCompare(b.name));
   const open = tasks.filter((t) => !isDone(t));
@@ -216,7 +236,10 @@ export function DetailsPane({ channel, tasks, me, onMessage, days, day, onPickDa
                   {p.name}
                   {p.id === me ? " (you)" : ""}
                 </span>
-                <span className="block truncate text-[12.5px] text-ink-500">{p.role === "team_lead" ? "Team lead" : p.role === "manager" ? "Manager" : p.role === "owner" ? "Owner" : "Member"}</span>
+                <span className="block truncate text-[12.5px] text-ink-500" title={emailOf(p.id)}>
+                  {p.role === "team_lead" ? "Team lead" : p.role === "manager" ? "Manager" : p.role === "owner" ? "Owner" : "Member"}
+                  {channel.kind === "direct" && emailOf(p.id) && ` · ${emailOf(p.id)}`}
+                </span>
               </span>
               {p.id !== me && channel.kind === "project" && (
                 <button
@@ -273,7 +296,7 @@ export function DetailsPane({ channel, tasks, me, onMessage, days, day, onPickDa
             )}
           </div>
         )}
-        {channel.projectId && (
+        {channel.projectId && canOpenProject(channel.projectId) && (
           <button
             type="button"
             onClick={() => openExternal(`${WEB_APP}/dashboard/projects/${channel.projectId}`)}

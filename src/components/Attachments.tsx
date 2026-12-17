@@ -63,7 +63,7 @@ export function Attachments({ files }: { files: Attachment[] }) {
         <Modal label={viewing.name} onClose={() => setViewing(null)} className="flex max-w-[min(1100px,94vw)] flex-col overflow-hidden">
           <div className="flex items-center gap-2 border-b border-line px-4 py-2.5">
             <span className="min-w-0 flex-1 truncate text-[14px] font-medium text-ink-900">{viewing.name}</span>
-            <span className="font-mono text-[12px] tabular-nums text-ink-500">{fileSize(viewing.size)}</span>
+            <span className="font-mono text-[12px] tabular-nums text-ink-500">{viewing.size > 0 && fileSize(viewing.size)}</span>
             <button
               type="button"
               onClick={() => viewing.url && openExternal(viewing.url)}
@@ -98,7 +98,7 @@ function FileCard({ file }: { file: Attachment }) {
       <span className="min-w-0 flex-1">
         <span className="block truncate text-[13.5px] font-medium text-ink-900">{file.name}</span>
         <span className="block font-mono text-[12px] tabular-nums text-ink-500">
-          {fileSize(file.size)}
+          {file.size > 0 ? fileSize(file.size) : "File"}
           {file.duration ? ` · ${clipLength(file.duration)}` : ""}
         </span>
       </span>

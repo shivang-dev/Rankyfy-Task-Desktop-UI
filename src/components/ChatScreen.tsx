@@ -1,20 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, CalendarDays, Hash, LogOut, PanelLeft, PanelRight, PlugZap, ScrollText, Search, Settings2 } from "lucide-react";
+import { ArrowLeft, CalendarDays, ExternalLink, Hash, LogOut, PanelLeft, PanelRight, Pencil, PlugZap, ScrollText, Search, Settings2 } from "lucide-react";
 
 import logo from "../assets/logo.png";
 import { flashWindow, keepRunning, newAlerts, seenNow, showAlerts, showUnread, type Seen } from "../lib/alerts";
 import { useAuth, type Me } from "../lib/auth";
-import { summaryAccess, type ChatMessage } from "../lib/chat";
+import { summaryAccess, type ChatMessage, type ChatPerson } from "../lib/chat";
+import { draftKey, useDrafts, type Draft } from "../lib/drafts";
 import { cn, dayDate, dayLabel, listTime, snippet } from "../lib/format";
 import { plainText } from "../lib/markdown";
 import { isUrgent, useNotifications, type Notice } from "../lib/notifications";
 import { MOD, SIDEBAR_MAX, SIDEBAR_MIN, useSettings } from "../lib/settings";
 import { playSound, shake, speak } from "../lib/sound";
-import { listMyTasks, type Task } from "../lib/tasks";
+import { isWork, listMyTasks, type Task } from "../lib/tasks";
 import { useChat, type Channel } from "../lib/use-chat";
+import { WorkspaceProvider, useWorkspaceData } from "../lib/workspace";
 import { Composer } from "./Composer";
 import { MessageList, WEB_APP, type MessageActions } from "./MessageList";
 import { BellButton, NotificationsDialog } from "./Notifications";
+import { OutsiderNote, type Outsiders } from "./OutsiderNote";
 import { DetailsPane, EditsPane, SummaryPane, ThreadPane, pane } from "./Panes";
 import { TaskPane } from "./TaskPane";
 import { SettingsDialog } from "./SettingsDialog";
@@ -56,6 +59,8 @@ export function ChatScreen({ me }: { me: Me }) {
   const narrow = useNarrower(768);
   const wide = !useNarrower(1280);
   const [showSettings, setShowSettings] = useState(false);
+  const space = useWorkspaceData({ me: me.id, channels: chat.channels, people: chat.people, onChanged: () => void chat.retry() });
+  const drafts = useDrafts(me.id);
 
   /* ── tasks, for cards, the picker and the details pane ── */
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -248,10 +253,12 @@ export function ChatScreen({ me }: { me: Me }) {
   const open = chat.open;
   const channelTasks = useMemo(() => {
     if (!open) return [];
-    if (open.projectId) return tasks.filter((t) => t.project_id === open.projectId);
+    if (open.projectId) return tasks.filter((t) => t.project_id === open.projectId && isWork(t));
     const other = open.person?.id;
-    return tasks.filter((t) => !!other && (t.created_by === other || t.tagged_users?.some((p) => p.id === other)));
-  }, [open, tasks]);
+    return tasks.filter((t) => !!other && isWork(t) && (t.created_by === other || space.isAssigned(t, other)));
+  }, [open, tasks, space]);
+  /** What can be linked: in a direct message, any task, as the other person can be added to it. */
+  const linkable = useMemo(() => (open?.kind === "direct" ? tasks.filter(isWork) : channelTasks), [open?.kind, tasks, channelTasks]);
   const myRole = open?.members.find((p) => p.id === me.id)?.role;
   const actions: MessageActions = {
     onEdit: (m, body) => chat.edit(m, body),
@@ -263,6 +270,44 @@ export function ChatScreen({ me }: { me: Me }) {
     onShowEdits: (m) => setSide({ kind: "edits", message: m }),
     canRemoveOthers: isOwner || (open?.kind === "project" && (myRole === "team_lead" || myRole === "manager")),
   };
+
+  /* ── people named in a message who are not in that chat ── */
+  const [outsiders, setOutsiders] = useState<Outsiders[]>([]);
+  const noteOutsiders = (channel: Channel, threadId: string | null) => (people: ChatPerson[]) =>
+    setOutsiders((all) => [...all, { id: `${channel.key}-${Date.now()}`, channelKey: channel.key, threadId, people, status: "idle" }]);
+  const addOutsiders = async (note: Outsiders, channel: Channel) => {
+    const mark = (status: Outsiders["status"]) => setOutsiders((all) => all.map((n) => (n.id === note.id ? { ...n, status } : n)));
+    mark("adding");
+    try {
+      await space.addToProject(channel.projectId!, note.people.map((p) => p.id));
+    } catch (err) {
+      mark("idle");
+      toast(err instanceof Error && err.message ? err.message : "Could not add them to the project");
+      return;
+    }
+    mark("done");
+    // Naming them again, now that they are on the project, is what tells them.
+    const tags = note.people.map((p) => `@${p.name}`).join(" ");
+    await chat
+      .send({ body: `${tags} you've been added to ${channel.name}. You were mentioned in the message above.`, mentions: note.people.map((p) => p.id), parentId: note.threadId })
+      .catch(() => toast("They were added, but the message to tell them was not sent"));
+  };
+  const notesFor = (channel: Channel, threadId: string | null) => {
+    const list = outsiders.filter((n) => n.channelKey === channel.key && n.threadId === threadId);
+    return {
+      footerKey: list.map((n) => `${n.id}:${n.status}`).join(),
+      footer: list.map((n) => (
+        <OutsiderNote
+          key={n.id}
+          note={n}
+          projectName={channel.kind === "project" ? channel.name : null}
+          canAdd={space.canAddToProject(channel.projectId)}
+          onAdd={() => void addOutsiders(n, channel)}
+          onDismiss={() => setOutsiders((all) => all.filter((x) => x.id !== n.id))}
+        />
+      )),
+    };
+  };
   const topLevel = chat.messages.filter((m) => !m.parent_id);
   // A task opened from a list goes back to that list; the latest copy of it is shown.
   const openTask = (task: Task) => setSide((now) => ({ kind: "task", task, from: now?.kind === "task" ? now.from : now }));
@@ -270,6 +315,7 @@ export function ChatScreen({ me }: { me: Me }) {
   const toggleSide = (kind: "details" | "summary") => setSide((now) => (now?.kind === kind ? null : { kind }));
 
   return (
+    <WorkspaceProvider value={space}>
     <div className="flex h-full bg-canvas">
       {/* ── conversations ── */}
       {showList && (
@@ -313,7 +359,7 @@ export function ChatScreen({ me }: { me: Me }) {
             ) : projectChannels.length === 0 ? (
               <p className="px-2.5 py-1.5 text-[13px] text-ink-500">{term ? "No project matches" : "You are not on any project yet"}</p>
             ) : (
-              projectChannels.map((c) => <RailItem key={c.key} channel={c} me={me.id} active={!narrow && open?.key === c.key} onClick={() => void select(c.key)} />)
+              projectChannels.map((c) => <RailItem key={c.key} channel={c} draft={drafts[draftKey(c)]} me={me.id} active={!narrow && open?.key === c.key} onClick={() => void select(c.key)} />)
             )}
             <RailLabel count={dmChannels.length}>Direct messages</RailLabel>
             {chat.status === "loading" ? (
@@ -321,7 +367,7 @@ export function ChatScreen({ me }: { me: Me }) {
             ) : peopleShown.length === 0 ? (
               <p className="px-2.5 py-1.5 text-[13px] text-ink-500">{term ? "Nobody matches" : "People on your projects show here"}</p>
             ) : (
-              peopleShown.map((c) => <RailItem key={c.key} channel={c} me={me.id} active={!narrow && open?.key === c.key} onClick={() => void select(c.key)} />)
+              peopleShown.map((c) => <RailItem key={c.key} channel={c} draft={drafts[draftKey(c)]} me={me.id} active={!narrow && open?.key === c.key} onClick={() => void select(c.key)} />)
             )}
             {!term && dmChannels.length > 10 && (
               <button type="button" onClick={() => setAllPeople((v) => !v)} className="mt-1 h-8 rounded-lg px-2.5 text-[13px] font-medium text-ink-500 transition-colors hover:bg-ink-100 hover:text-ink-900">
@@ -415,10 +461,21 @@ export function ChatScreen({ me }: { me: Me }) {
                           {open.domain && <span className="font-mono text-ink-300"> · {open.domain}</span>}
                         </>
                       ) : (
-                        "Direct message"
+                        space.emailOf(open.person?.id ?? "") ?? "Direct message"
                       )}
                     </p>
                   </div>
+                  {open.projectId && space.canOpenProject(open.projectId) && (
+                    <button
+                      type="button"
+                      onClick={() => openExternal(`${WEB_APP}/dashboard/projects/${open.projectId}`)}
+                      title="Open this project in your browser"
+                      className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-[13.5px] font-medium text-ink-700 transition-colors duration-150 hover:bg-ink-100 hover:text-ink-900 max-lg:hidden"
+                    >
+                      Open project
+                      <ExternalLink className="size-3.5 text-ink-500" strokeWidth={1.75} />
+                    </button>
+                  )}
                   {canSummarize && open.conversationId && (
                     <button
                       type="button"
@@ -461,14 +518,19 @@ export function ChatScreen({ me }: { me: Me }) {
                   onOpenThread={(m) => setSide({ kind: "thread", root: m })}
                   onOpenTask={openTask}
                   actions={actions}
+                  {...notesFor(open, null)}
                 />
                 <Composer
                   key={open.key}
+                  draftKey={draftKey(open)}
+                  project={open.kind === "project"}
+                  person={open.person}
+                  onOutsiders={noteOutsiders(open, null)}
                   conversationId={open.conversationId}
                   onSummary={canSummarize && open.conversationId ? () => setSide({ kind: "summary" }) : undefined}
                   members={open.members}
                   me={me.id}
-                  tasks={channelTasks}
+                  tasks={linkable}
                   disabled={!open.conversationId}
                   linkTask={linkTask?.key === open.key ? linkTask : null}
                   placeholder={`Message ${open.kind === "project" ? `#${open.name}` : open.name}`}
@@ -514,8 +576,10 @@ export function ChatScreen({ me }: { me: Me }) {
               me={me.id}
               people={chat.people}
               taskById={taskById}
-              tasks={channelTasks}
+              tasks={linkable}
               actions={actions}
+              onOutsiders={noteOutsiders(open, side.root.id)}
+              {...notesFor(open, side.root.id)}
               onClose={() => setSide(null)}
               onSend={(input) => chat.send({ ...input, parentId: side.root.id })}
               onOpenTask={openTask}
@@ -542,6 +606,7 @@ export function ChatScreen({ me }: { me: Me }) {
       {showBell && <NotificationsDialog bell={bell} onOpen={(n) => void openNotice(n)} onClose={() => setShowBell(false)} />}
       {showSettings && <SettingsDialog isOwner={isOwner} onClose={() => setShowSettings(false)} />}
     </div>
+    </WorkspaceProvider>
   );
 }
 
@@ -576,8 +641,9 @@ function fileNote(m: ChatMessage): string {
   return t.startsWith("image/") ? "Photo" : t.startsWith("audio/") ? "Voice clip" : t.startsWith("video/") ? "Video clip" : files[0].name;
 }
 
-function RailItem({ channel, me, active, onClick }: { channel: Channel; me: string; active: boolean; onClick: () => void }) {
+function RailItem({ channel, draft, me, active, onClick }: { channel: Channel; draft?: Draft; me: string; active: boolean; onClick: () => void }) {
   const unread = !active && channel.unread > 0;
+  const unsent = !active && draft ? snippet(plainText(draft.text), 64) : null;
   const last = channel.lastMessage;
   const preview = last
     ? last.removed
@@ -602,10 +668,11 @@ function RailItem({ channel, me, active, onClick }: { channel: Channel; me: stri
         </span>
         <span className="flex items-center gap-2 compact:hidden">
           <span className={cn("min-w-0 flex-1 truncate text-[13px]", unread ? "text-ink-700" : "text-ink-500")}>
-            {preview ?? (channel.domain ? <span className="font-mono text-[12px] text-ink-300">{channel.domain}</span> : <span className="text-ink-300">No messages yet</span>)}
+            {unsent ? <><span className="font-medium text-ink-800">Draft: </span>{unsent}</> : preview ?? (channel.domain ? <span className="font-mono text-[12px] text-ink-300">{channel.domain}</span> : <span className="text-ink-300">No messages yet</span>)}
           </span>
         </span>
       </span>
+      {unsent && <Pencil className="hidden size-3.5 shrink-0 text-ink-500 compact:block" strokeWidth={1.75} aria-label="Unsent draft" />}
       {unread && (
         <span
           className={cn(

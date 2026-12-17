@@ -131,7 +131,7 @@ function inline(text: string, ctx: Ctx, key = "i"): ReactNode[] {
       out.push(<em key={k}>{inline(m[8] ?? m[9], ctx, k)}</em>);
     } else if (m[10]) {
       const p = m[10];
-      const hit = ctx.names.find((name) => p.slice(1).toLowerCase().startsWith(name.toLowerCase()));
+      const hit = /^@everyone(?![\w-])/.test(p) ? "everyone" : ctx.names.find((name) => p.slice(1).toLowerCase().startsWith(name.toLowerCase()));
       if (!hit) {
         out.push(p);
         continue;

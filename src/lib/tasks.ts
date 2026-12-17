@@ -28,6 +28,22 @@ export interface Task {
 /** Every task in the workspace this person may see. */
 export const listMyTasks = () => request<Task[]>("GET", "/agency/list-my-tasks");
 
+/** Saved data that the server keeps as tasks: daily reports, settings, plans, calendar events. */
+const RECORDS = new Set([
+  "dsr_entry", "project_plan", "outreach_source", "link_sheet", "calendar_event", "monitoring_check",
+  "weekly_review", "team_note", "team_reminder", "workspace_settings", "action_plan", "client_log",
+]);
+
+/** Work someone does: not a saved record, nor a client's request that nobody accepted yet. */
+export const isWork = (task: Task) =>
+  !RECORDS.has(task.task_type ?? "") && !tagList(task.tags).some((t) => t === "client_request:pending" || t === "client_request:rejected");
+
+/** "[Search Console] Sitemap is low" is "Sitemap is low", found by Search Console. */
+export function splitSource(name: string): { source: string | null; title: string } {
+  const m = /^\[([^\]]{1,40})\]\s*(.+)$/.exec(name);
+  return m ? { source: m[1].trim(), title: m[2] } : { source: null, title: name };
+}
+
 export const isDone = (task: Task) => /done|complete|closed|resolved/i.test(task.task_status ?? "");
 
 const STATUS: Array<[RegExp, string, string]> = [

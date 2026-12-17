@@ -63,8 +63,8 @@ export function TaskCard({ task, onOpen }: { task: Task; onOpen: (task: Task) =>
   );
 }
 
-/** Who has read a message: on hover, and always under your latest one. */
-function SeenBy({ message, others, always }: { message: ChatMessage; others: number; always: boolean }) {
+/** Who has read a message: under the latest one, and in the bar that hovering shows for the others. */
+function SeenBy({ message, others, inBar }: { message: ChatMessage; others: number; inBar?: boolean }) {
   if (message.seen_count == null) return null;
   const seen = message.seen_by ?? [];
   const count = message.seen_count;
@@ -80,10 +80,10 @@ function SeenBy({ message, others, always }: { message: ChatMessage; others: num
   return (
     <span
       title={seen.map((p) => p.name).join(", ") || undefined}
-      className={cn("mt-1 items-center gap-1 text-[12.5px]", always ? "flex" : "hidden group-hover:flex", count > 0 ? "text-[#0f766e] dark:text-[#5eead4]" : "text-ink-300")}
+      className={cn("items-center gap-1 text-[12.5px]", inBar ? "inline-flex h-7 max-w-60 border-r border-line px-2" : "mt-1 flex", count > 0 ? "text-[#0f766e] dark:text-[#5eead4]" : "text-ink-300")}
     >
-      <CheckCheck className="size-3.5" strokeWidth={1.75} />
-      {label}
+      <CheckCheck className="size-3.5 shrink-0" strokeWidth={1.75} />
+      <span className="truncate">{label}</span>
     </span>
   );
 }
@@ -102,7 +102,7 @@ function ActionButton({ label, onClick, children }: { label: string; onClick: ()
   );
 }
 
-export function MessageList({ messages, memberCount, loading, me, people, taskById, emptyText, onOpenThread, onOpenTask, actions }: {
+export function MessageList({ messages, memberCount, loading, me, people, taskById, emptyText, onOpenThread, onOpenTask, actions, footer, footerKey }: {
   messages: ChatMessage[];
   /** Everyone in the conversation, the caller included. */
   memberCount: number;
@@ -114,6 +114,10 @@ export function MessageList({ messages, memberCount, loading, me, people, taskBy
   onOpenThread?: (m: ChatMessage) => void;
   onOpenTask: (task: Task) => void;
   actions?: MessageActions;
+  /** Shown after the last message, such as notes only the sender sees. */
+  footer?: React.ReactNode;
+  /** Changes when the footer does, to bring it into view. */
+  footerKey?: string;
 }) {
   const toast = useToast();
   const confirm = useConfirm();
@@ -158,6 +162,10 @@ export function MessageList({ messages, memberCount, loading, me, people, taskBy
     const el = scroller.current;
     if (el && (stick.current || lastMine)) el.scrollTop = el.scrollHeight;
   }, [lastId, lastMine]);
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (el && footerKey) el.scrollTop = el.scrollHeight;
+  }, [footerKey]);
   useEffect(() => {
     stick.current = true;
   }, [messages[0]?.conversation_id]);
@@ -177,6 +185,7 @@ export function MessageList({ messages, memberCount, loading, me, people, taskBy
           <MessageSquare className="size-5" strokeWidth={1.5} />
         </span>
         <p className="max-w-xs text-[13.5px] leading-5 text-ink-500">{emptyText}</p>
+        {footer && <div className="w-full max-w-xl text-left">{footer}</div>}
       </div>
     );
   }
@@ -203,6 +212,8 @@ export function MessageList({ messages, memberCount, loading, me, people, taskBy
           const mine = m.author.id === me;
           const isEditing = editing?.id === m.id;
           const canAct = !!actions && !m.pending && !isEditing;
+          const isLast = i === messages.length - 1;
+          const seenInBar = !isLast && !m.pending && m.seen_count != null;
           return (
             <Fragment key={m.id}>
               {newDay && (
@@ -219,19 +230,20 @@ export function MessageList({ messages, memberCount, loading, me, people, taskBy
                   mentionsMe && !m.removed && "bg-brand-50 shadow-[inset_2px_0_0_var(--color-brand-600)] hover:bg-brand-50",
                 )}
               >
-                {canAct && (
+                {(canAct || seenInBar) && (
                   <div className="absolute -top-3.5 right-2 z-10 hidden items-center gap-0.5 rounded-lg border border-line-strong bg-surface p-0.5 shadow-[0_4px_12px_rgba(0,0,0,0.08)] group-focus-within:flex group-hover:flex">
-                    {onOpenThread && !m.removed && (
+                    {seenInBar && <SeenBy message={m} others={Math.max(0, memberCount - 1)} inBar />}
+                    {canAct && onOpenThread && !m.removed && (
                       <ActionButton label="Reply in thread" onClick={() => onOpenThread(m)}>
                         <CornerDownRight className="size-3.5" strokeWidth={1.75} />
                       </ActionButton>
                     )}
-                    {mine && !m.removed && (
+                    {canAct && mine && !m.removed && (
                       <ActionButton label="Edit" onClick={() => setEditing({ id: m.id, text: m.body, saving: false })}>
                         <Pencil className="size-3.5" strokeWidth={1.75} />
                       </ActionButton>
                     )}
-                    {!m.removed && (mine || actions.canRemoveOthers) && (
+                    {canAct && !m.removed && (mine || actions.canRemoveOthers) && (
                       <ActionButton
                         label={mine ? "Unsend for everyone" : "Remove for everyone"}
                         onClick={async () => {
@@ -242,14 +254,16 @@ export function MessageList({ messages, memberCount, loading, me, people, taskBy
                         {mine ? <Undo2 className="size-3.5" strokeWidth={1.75} /> : <Trash2 className="size-3.5" strokeWidth={1.75} />}
                       </ActionButton>
                     )}
-                    <ActionButton
-                      label="Delete for me"
-                      onClick={async () => {
-                        if (await confirm("Delete this message for you? Others will still see it.", "Delete for me")) void run(() => actions.onHide(m), "The message could not be deleted");
-                      }}
-                    >
-                      <EyeOff className="size-3.5" strokeWidth={1.75} />
-                    </ActionButton>
+                    {canAct && (
+                      <ActionButton
+                        label="Delete for me"
+                        onClick={async () => {
+                          if (await confirm("Delete this message for you? Others will still see it.", "Delete for me")) void run(() => actions.onHide(m), "The message could not be deleted");
+                        }}
+                      >
+                        <EyeOff className="size-3.5" strokeWidth={1.75} />
+                      </ActionButton>
+                    )}
                   </div>
                 )}
                 <div className="w-8 shrink-0 pt-0.5">
@@ -338,13 +352,14 @@ export function MessageList({ messages, memberCount, loading, me, people, taskBy
                       Sending
                     </span>
                   ) : (
-                    <SeenBy message={m} others={Math.max(0, memberCount - 1)} always={i === messages.length - 1 && mine} />
+                    isLast && <SeenBy message={m} others={Math.max(0, memberCount - 1)} />
                   )}
                 </div>
               </div>
             </Fragment>
           );
         })}
+        {footer}
       </div>
     </div>
   );
